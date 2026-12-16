@@ -1,0 +1,28 @@
+# Hunt HQ Backend
+
+Go API for Hunt HQ, built with Gin and Gorm on PostgreSQL (hosted on Supabase). The frontend is a separate repo: `dsaxena-py/hunt_hq_frontend` (Next.js + TypeScript).
+
+## Git workflow
+
+- Work directly on `main`: commit and push to `main`.
+- Don't create feature branches or pull requests unless the user asks for them.
+
+## Layout
+
+- `cmd/server/`: entrypoint
+- `internal/config/`: env-based config (`.env` loaded via godotenv; real env vars take precedence)
+- `internal/database/`: Gorm connection, pool settings, AutoMigrate
+- `internal/models/`: Gorm models; register each in `models.All()` so it's auto-migrated
+- `internal/handlers/`, `internal/router/`: Gin handlers and routes; API routes go under `/api/v1`
+
+## Database
+
+- Connection comes from `DATABASE_URL` (or `DB_*` vars); see `.env.example`. Never commit `.env`.
+- The user connects through Supabase's session pooler (port 5432), so `DB_PREFER_SIMPLE_PROTOCOL` stays `false`. Set it to `true` only for transaction mode (port 6543).
+- For local testing, `make db-up` starts Postgres 16 in Docker.
+
+## Commands
+
+- `make run`: run the server (`GET /health` reports DB status)
+- `make build`, `go vet ./...`: check before committing
+- Requires Go 1.25+.
