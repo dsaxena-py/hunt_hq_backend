@@ -1,0 +1,72 @@
+package models
+
+import (
+	"time"
+
+	"gorm.io/datatypes"
+)
+
+// Job statuses.
+const (
+	JobStatusNew     = "new"     // just fetched, not reviewed
+	JobStatusReady   = "ready"   // application prepared, waiting for approval
+	JobStatusApplied = "applied" // submitted
+	JobStatusSkipped = "skipped" // user doesn't want it
+)
+
+// Apply routes: whether Hunt HQ can submit the application itself.
+const (
+	ApplyRouteAuto   = "auto"   // Greenhouse, Lever, Ashby: can go into "Apply to all"
+	ApplyRouteManual = "manual" // needs the user (LinkedIn, Indeed, Workday, unknown sites)
+)
+
+// Job is one opening, merged across every source that listed it.
+type Job struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// DedupeKey identifies the same opening across sources:
+	// normalized company + title + location.
+	DedupeKey string `gorm:"uniqueIndex;not null" json:"-"`
+
+	Source     string `gorm:"index;not null" json:"source"` // jsearch, workday
+	ExternalID string `gorm:"index" json:"external_id"`     // id within the source
+	Publisher  string `json:"publisher"`                    // site it was listed on, e.g. LinkedIn
+
+	Title          string `gorm:"not null" json:"title"`
+	Company        string `gorm:"index;not null" json:"company"`
+	CompanyWebsite string `json:"company_website,omitempty"`
+	CompanyLogo    string `json:"company_logo,omitempty"`
+	Description    string `gorm:"type:text" json:"description,omitempty"`
+	EmploymentType string `json:"employment_type,omitempty"`
+
+	Location string `json:"location,omitempty"`
+	City     string `json:"city,omitempty"`
+	State    string `json:"state,omitempty"`
+	Country  string `json:"country,omitempty"`
+	IsRemote bool   `json:"is_remote"`
+
+	SalaryMin    *float64 `json:"salary_min,omitempty"`
+	SalaryMax    *float64 `json:"salary_max,omitempty"`
+	SalaryPeriod string   `json:"salary_period,omitempty"` // YEAR, HOUR, ...
+
+	PostedAt *time.Time `gorm:"index" json:"posted_at,omitempty"`
+
+	// ApplyLink is the link Hunt HQ will use; ApplyOptions keeps every option found.
+	ApplyLink    string                           `json:"apply_link"`
+	ApplyATS     string                           `gorm:"index" json:"apply_ats"`   // greenhouse, lever, ashby, workday, linkedin, ...
+	ApplyRoute   string                           `gorm:"index" json:"apply_route"` // auto, manual
+	ApplyOptions datatypes.JSONSlice[ApplyOption] `gorm:"type:jsonb" json:"apply_options"`
+	Highlights   datatypes.JSONMap                `gorm:"type:jsonb" json:"highlights,omitempty"`
+
+	Status        string `gorm:"index;not null;default:new" json:"status"`
+	SearchQueryID *uint  `gorm:"index" json:"search_query_id,omitempty"`
+}
+
+type ApplyOption struct {
+	Publisher string `json:"publisher"`
+	Link      string `json:"link"`
+	IsDirect  bool   `json:"is_direct"`
+	ATS       string `json:"ats"`
+}

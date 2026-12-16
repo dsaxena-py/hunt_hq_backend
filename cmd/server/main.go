@@ -11,7 +11,11 @@ import (
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/config"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/database"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/router"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/scheduler"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/jsearch"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/workday"
 	"github.com/gin-gonic/gin"
 )
 
@@ -35,9 +39,33 @@ func main() {
 		log.Fatalf("migrate: %v", err)
 	}
 
+	svc := &ingest.Service{
+		DB:                db,
+		JSearch:           jsearch.New(cfg.JSearchAPIKey),
+		Workday:           workday.New(),
+		WorkdayMaxAgeDays: cfg.WorkdayMaxAgeDays,
+	}
+	if cfg.JSearchBaseURL != "" {
+		svc.JSearch.BaseURL = cfg.JSearchBaseURL
+	}
+	if cfg.JSearchAPIKey == "" {
+		log.Println("warning: JSEARCH_API_KEY is not set; JSearch queries will be skipped")
+	}
+	if cfg.APIToken == "" {
+		log.Println("warning: API_TOKEN is not set; /api/v1 is open to anyone who can reach this server")
+	}
+
+	if cfg.FetchSchedule != "" {
+		cr, err := scheduler.Start(cfg.FetchSchedule, cfg.FetchTimezone, svc)
+		if err != nil {
+			log.Fatalf("scheduler: %v", err)
+		}
+		defer cr.Stop()
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router.New(db),
+		Handler:           router.New(router.Deps{DB: db, Ingest: svc, APIToken: cfg.APIToken}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

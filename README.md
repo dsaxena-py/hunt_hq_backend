@@ -22,15 +22,61 @@ Go API built with [Gin](https://gin-gonic.com) and [Gorm](https://gorm.io), back
    # {"database":"up","status":"ok"}
    ```
 
+## Job fetching
+
+Every day at `FETCH_SCHEDULE` (default 8:45 in `FETCH_TIMEZONE`), Hunt HQ fetches new jobs from:
+
+- **JSearch**, which covers LinkedIn, Indeed, Glassdoor, Monster, ZipRecruiter and company career sites through Google for Jobs. Each saved search query runs once; each page (up to 10 jobs) costs one JSearch credit. Needs `JSEARCH_API_KEY`.
+- **Workday** careers sites of companies you add, e.g. `https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite`.
+
+Jobs are merged when the same company, title and location show up again. Each job gets an `apply_route`:
+
+- `auto`: it has a Greenhouse, Lever or Ashby link on the employer's own board, so Hunt HQ can apply later.
+- `manual`: LinkedIn, Indeed, Workday and other sites, which you apply to yourself.
+
+### API
+
+All routes are under `/api/v1` and need `Authorization: Bearer $API_TOKEN` when `API_TOKEN` is set.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/jobs?status=&route=&ats=&q=&limit=&offset=` | List jobs, newest first |
+| GET | `/jobs/:id` | One job, with description |
+| PATCH | `/jobs/:id` | `{"status": "new" \| "ready" \| "applied" \| "skipped"}` |
+| GET, POST | `/search-queries` | Saved JSearch searches |
+| PATCH, DELETE | `/search-queries/:id` | |
+| GET, POST | `/workday-companies` | Workday sites to check |
+| PATCH, DELETE | `/workday-companies/:id` | |
+| POST | `/fetch-runs` | Fetch now (runs in the background) |
+| GET | `/fetch-runs`, `/fetch-runs/:id` | Fetch history and errors |
+
+Example:
+
+```bash
+curl -X POST localhost:8080/api/v1/search-queries \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -d '{"query": "growth engineer in new york", "date_posted": "3days", "num_pages": 1}'
+
+curl -X POST localhost:8080/api/v1/workday-companies \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -d '{"name": "NVIDIA", "careers_url": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite", "search_text": "growth"}'
+
+curl -X POST localhost:8080/api/v1/fetch-runs -H "Authorization: Bearer $API_TOKEN"
+```
+
 ## Layout
 
 ```
 cmd/server/          entrypoint
 internal/config/     env-based configuration
 internal/database/   Postgres connection, pool settings, migrations
+internal/ats/        recognizes Greenhouse, Lever, Ashby, Workday, ... from apply links
 internal/handlers/   HTTP handlers
+internal/ingest/     stores jobs, merges duplicates, picks apply links, runs fetches
 internal/models/     Gorm models (register them in models.All for AutoMigrate)
-internal/router/     Gin routes
+internal/router/     Gin routes and API token check
+internal/scheduler/  daily fetch schedule
+internal/sources/    JSearch and Workday fetchers
 ```
 
 ## Configuration

@@ -16,6 +16,18 @@ type Config struct {
 	Env  string
 	Port string
 	DB   DBConfig
+
+	// APIToken, if set, is required as "Authorization: Bearer <token>" on /api/v1.
+	APIToken string
+
+	JSearchAPIKey  string
+	JSearchBaseURL string // override for testing; defaults to the public API
+
+	// FetchSchedule is a cron expression (minute hour day month weekday) for
+	// the daily job fetch, in FetchTimezone. Empty disables the schedule.
+	FetchSchedule     string
+	FetchTimezone     string
+	WorkdayMaxAgeDays int
 }
 
 type DBConfig struct {
@@ -64,6 +76,13 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		Env:  getEnv("APP_ENV", "development"),
 		Port: getEnv("PORT", "8080"),
+
+		APIToken:          os.Getenv("API_TOKEN"),
+		JSearchAPIKey:     os.Getenv("JSEARCH_API_KEY"),
+		JSearchBaseURL:    os.Getenv("JSEARCH_BASE_URL"),
+		FetchSchedule:     getEnvAllowEmpty("FETCH_SCHEDULE", "45 8 * * *"),
+		FetchTimezone:     getEnv("FETCH_TIMEZONE", "UTC"),
+		WorkdayMaxAgeDays: getEnvInt("WORKDAY_MAX_AGE_DAYS", 7),
 		DB: DBConfig{
 			URL:                  os.Getenv("DATABASE_URL"),
 			Host:                 getEnv("DB_HOST", "localhost"),
@@ -84,6 +103,14 @@ func Load() (*Config, error) {
 
 func getEnv(key, fallback string) string {
 	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return fallback
+}
+
+// getEnvAllowEmpty is like getEnv but keeps an explicitly empty value.
+func getEnvAllowEmpty(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok {
 		return v
 	}
 	return fallback
