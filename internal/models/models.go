@@ -1,0 +1,7 @@
+package models
+
+// All returns every model that should be auto-migrated.
+// Add new models here as they are created.
+func All() []any {
+	return []any{}
+}
