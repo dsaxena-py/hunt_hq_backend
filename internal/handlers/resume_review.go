@@ -149,7 +149,11 @@ func (h *ResumeReviewHandler) Select(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "check your resume against this job first"})
 		return
 	}
-	sel, msg := resume.CleanSelection(req, rev.Analysis.Data())
+	if r == nil || r.ParseStatus != models.ResumeParsed {
+		c.JSON(http.StatusConflict, gin.H{"error": "your resume hasn't been read yet"})
+		return
+	}
+	sel, msg := resume.CleanSelection(req, rev.Analysis.Data(), r.Parsed.Data())
 	if msg != "" {
 		badRequest(c, msg)
 		return

@@ -85,6 +85,16 @@ type MissingSkill struct {
 	Importance string `json:"importance"` // required, preferred
 }
 
+// MaxSkills is the most skills a tailored resume lists.
+const MaxSkills = 25
+
+// SkillRank is how relevant one of the resume's skills is to the job.
+type SkillRank struct {
+	Skill     string `json:"skill"`
+	Relevance string `json:"relevance"` // high, medium, low
+	Reason    string `json:"reason"`
+}
+
 // BulletEdit rewords one existing resume bullet toward the job, keeping its facts.
 type BulletEdit struct {
 	ID         string `json:"id"`
@@ -101,6 +111,7 @@ type ReviewAnalysis struct {
 	Verdict          string         `json:"verdict"`
 	Matched          []string       `json:"matched"`
 	Missing          []MissingSkill `json:"missing"`
+	SkillRanks       []SkillRank    `json:"skill_ranks"` // every skill on the resume
 	BulletEdits      []BulletEdit   `json:"bullet_edits"`
 	SummarySuggested string         `json:"summary_suggested"`
 	SummaryReason    string         `json:"summary_reason"`
@@ -109,9 +120,11 @@ type ReviewAnalysis struct {
 
 // ReviewSelection is what the user chose to apply to their resume for this job.
 type ReviewSelection struct {
-	AddSkills  []string `json:"add_skills"` // only skills the user confirmed they have
-	BulletIDs  []string `json:"bullet_ids"`
-	UseSummary bool     `json:"use_summary"`
+	AddSkills []string `json:"add_skills"` // only skills the user confirmed they have
+	// RemoveSkills are resume skills left off, to stay within MaxSkills.
+	RemoveSkills []string `json:"remove_skills"`
+	BulletIDs    []string `json:"bullet_ids"`
+	UseSummary   bool     `json:"use_summary"`
 }
 
 // ResumeReview is a resume checked against one job, and the user's choices.

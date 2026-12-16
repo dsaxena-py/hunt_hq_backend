@@ -97,6 +97,7 @@ On each job page you can run a **resume check**. Claude compares the resume with
 
 - a fit score and the skills that already match;
 - skills the job asks for that the resume doesn't show, each with the quote from the posting;
+- how relevant each skill already on the resume is to this job (high, medium, low). A tailored resume lists at most 25 skills, so you swap out the least relevant ones when adding new ones;
 - rewordings of existing bullets toward the job's language (same facts, never new ones) and a suggested summary.
 
 Nothing is added on its own: you tick the skills you really have and the rewrites you like. The tailored resume is built from those choices (no AI step), previewed live and downloadable as a PDF. Applications prepared for that job use it.

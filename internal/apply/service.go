@@ -345,7 +345,7 @@ func (s *Service) tailoredResume(ctx context.Context, j models.Job, r *models.Re
 		return nil
 	}
 	sel := rev.Selection.Data()
-	if len(sel.AddSkills) == 0 && len(sel.BulletIDs) == 0 && !sel.UseSummary {
+	if len(sel.AddSkills) == 0 && len(sel.RemoveSkills) == 0 && len(sel.BulletIDs) == 0 && !sel.UseSummary {
 		return nil
 	}
 	pdf, err := resume.PDF(resume.Tailor(r.Parsed.Data(), rev.Analysis.Data(), sel))

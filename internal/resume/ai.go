@@ -87,6 +87,7 @@ You get the resume as JSON (experience entries and their bullets are numbered) a
 - score: 0-100, how well the resume as written fits this job's requirements. verdict: one plain sentence explaining the score.
 - matched: skills and requirements from the posting that the resume clearly shows (short labels).
 - missing: skills, tools or qualifications the posting asks for that the resume does not show. For each: the skill as a short label, evidence (a short exact quote from the posting, under 20 words), and importance: "required" if the posting presents it as a requirement, otherwise "preferred". Most important first, at most 12. The user will tick only the ones they really have, so list real gaps; don't pad.
+- skill_ranks: every skill in the resume's skills list, in the resume's order, spelled exactly as in the resume. relevance: "high" if the posting asks for it or a close equivalent, "medium" if it is useful for this kind of role, "low" if it doesn't matter for this job. reason: under 12 words. A resume lists at most 25 skills, so the user uses this to choose which skills to keep.
 - bullet_edits: up to 8 rewrites of existing bullets that would make real, relevant experience easier to see for this job, e.g. using the posting's terms for the same thing, or leading with the part that matters here. experience and bullet are the numbers shown in the resume JSON; original is that bullet copied exactly. A rewrite must keep every fact of the original and add none: no new tools, numbers, scope, results or responsibilities that the original doesn't state. If a bullet can't be improved honestly, leave it out. reason: one short sentence.
 - summary_suggested: a 2-3 sentence professional summary aimed at this role, using only facts in the resume (empty if the resume gives too little). summary_reason: one short sentence.
 - tips: up to 4 short, specific suggestions the user could act on themselves (for example, "If you've used Kubernetes at work, add a bullet showing it"). Never suggest claiming anything untrue.
@@ -97,6 +98,9 @@ var reviewSchema = claude.Object(map[string]any{
 	"score": claude.Integer(), "verdict": str, "matched": strList,
 	"missing": claude.Array(claude.Object(map[string]any{
 		"skill": str, "evidence": str, "importance": claude.String("required", "preferred"),
+	})),
+	"skill_ranks": claude.Array(claude.Object(map[string]any{
+		"skill": str, "relevance": claude.String("high", "medium", "low"), "reason": str,
 	})),
 	"bullet_edits": claude.Array(claude.Object(map[string]any{
 		"experience": claude.Integer(), "bullet": claude.Integer(), "original": str, "suggested": str, "reason": str,

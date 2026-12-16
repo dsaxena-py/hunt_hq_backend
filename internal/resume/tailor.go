@@ -90,6 +90,30 @@ func Sanitize(a *models.ReviewAnalysis, d models.ResumeDoc) {
 	}
 	a.Missing = missing
 
+	// One rank per resume skill, in resume order and spelling. Skills Claude
+	// left out count as medium; skills not on the resume are dropped.
+	ranks := map[string]models.SkillRank{}
+	for _, r := range a.SkillRanks {
+		k := norm(r.Skill)
+		if _, dup := ranks[k]; dup || !have[k] {
+			continue
+		}
+		if r.Relevance != "high" && r.Relevance != "low" {
+			r.Relevance = "medium"
+		}
+		r.Reason = strings.TrimSpace(r.Reason)
+		ranks[k] = r
+	}
+	a.SkillRanks = make([]models.SkillRank, 0, len(d.Skills))
+	for _, s := range d.Skills {
+		r, ok := ranks[norm(s)]
+		if !ok {
+			r = models.SkillRank{Relevance: "medium"}
+		}
+		r.Skill = s
+		a.SkillRanks = append(a.SkillRanks, r)
+	}
+
 	edits := []models.BulletEdit{}
 	ids := map[string]bool{}
 	for _, e := range a.BulletEdits {
@@ -116,16 +140,31 @@ func Sanitize(a *models.ReviewAnalysis, d models.ResumeDoc) {
 	a.SummarySuggested = strings.TrimSpace(a.SummarySuggested)
 }
 
-// CleanSelection validates the user's choices against the review. It returns
-// a message for the user when something is wrong.
-func CleanSelection(sel models.ReviewSelection, a models.ReviewAnalysis) (models.ReviewSelection, string) {
+// CleanSelection validates the user's choices against the review and the
+// resume. It returns a message for the user when something is wrong.
+func CleanSelection(sel models.ReviewSelection, a models.ReviewAnalysis, d models.ResumeDoc) (models.ReviewSelection, string) {
 	out := models.ReviewSelection{UseSummary: sel.UseSummary && a.SummarySuggested != ""}
 	for _, s := range sel.AddSkills {
 		if len(strings.TrimSpace(s)) > 60 {
 			return out, "each skill must be under 60 characters"
 		}
 	}
-	out.AddSkills = cleanList(sel.AddSkills, 25)
+	out.AddSkills = cleanList(sel.AddSkills, models.MaxSkills)
+	onResume := map[string]string{}
+	for _, s := range d.Skills {
+		onResume[norm(s)] = s
+	}
+	out.RemoveSkills = []string{}
+	for _, s := range cleanList(sel.RemoveSkills, 200) {
+		orig, ok := onResume[norm(s)]
+		if !ok {
+			return out, "“" + s + "” isn't on your resume"
+		}
+		out.RemoveSkills = append(out.RemoveSkills, orig)
+	}
+	if n := len(Tailor(d, a, out).Skills); n > models.MaxSkills {
+		return out, fmt.Sprintf("a resume should list at most %d skills; remove %d more", models.MaxSkills, n-models.MaxSkills)
+	}
 	valid := map[string]bool{}
 	for _, e := range a.BulletEdits {
 		valid[e.ID] = true
@@ -147,9 +186,16 @@ func CleanSelection(sel models.ReviewSelection, a models.ReviewAnalysis) (models
 // rewrites they accepted.
 func Tailor(d models.ResumeDoc, a models.ReviewAnalysis, sel models.ReviewSelection) models.ResumeDoc {
 	out := d
-	out.Skills = append([]string{}, d.Skills...)
+	removed := map[string]bool{}
+	for _, s := range sel.RemoveSkills {
+		removed[norm(s)] = true
+	}
+	out.Skills = []string{}
 	have := map[string]bool{}
-	for _, s := range out.Skills {
+	for _, s := range d.Skills {
+		if !removed[norm(s)] {
+			out.Skills = append(out.Skills, s)
+		}
 		have[norm(s)] = true
 	}
 	for _, s := range sel.AddSkills {
