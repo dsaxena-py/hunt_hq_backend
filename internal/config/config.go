@@ -1,7 +1,10 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"os"
 	"strconv"
 	"time"
@@ -47,7 +50,16 @@ func (c DBConfig) DSN() string {
 
 // Load reads configuration from the environment, loading a .env file first if present.
 func Load() (*Config, error) {
-	_ = godotenv.Load() // .env is optional; real env vars win.
+	// .env is optional, but if it exists it must parse: godotenv ignores the
+	// whole file on a single bad line, which would silently fall back to defaults.
+	// Variables already set in the environment take precedence over .env.
+	if err := godotenv.Load(); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("could not parse .env: %w", err)
+		}
+	} else {
+		log.Println("loaded .env")
+	}
 
 	cfg := &Config{
 		Env:  getEnv("APP_ENV", "development"),
