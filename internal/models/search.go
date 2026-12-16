@@ -7,6 +7,7 @@ type SearchQuery struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	UserID    uint      `gorm:"index;not null;default:0" json:"-"`
 
 	// Query is free text including title and location, e.g. "growth engineer in new york".
 	Query           string `gorm:"not null" json:"query"`
@@ -25,11 +26,12 @@ type WorkdayCompany struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	UserID    uint      `gorm:"not null;default:0;uniqueIndex:idx_workday_user_url,priority:1" json:"-"`
 
 	Name string `gorm:"not null" json:"name"`
 	// CareersURL is the company's Workday careers page,
 	// e.g. https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite
-	CareersURL string `gorm:"uniqueIndex;not null" json:"careers_url"`
+	CareersURL string `gorm:"not null;uniqueIndex:idx_workday_user_url,priority:2" json:"careers_url"`
 	// SearchText filters postings, e.g. "growth engineer". Empty returns the newest postings.
 	SearchText string `json:"search_text"`
 	Enabled    bool   `gorm:"not null" json:"enabled"`
@@ -38,6 +40,7 @@ type WorkdayCompany struct {
 // FetchRun records one fetch, scheduled or manual.
 type FetchRun struct {
 	ID         uint       `gorm:"primaryKey" json:"id"`
+	UserID     uint       `gorm:"index;not null;default:0" json:"-"`
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	Trigger    string     `json:"trigger"` // schedule, manual

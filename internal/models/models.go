@@ -8,5 +8,9 @@ func All() []any {
 		&SearchQuery{},
 		&WorkdayCompany{},
 		&FetchRun{},
+		&User{},
+		&Session{},
+		&Profile{},
+		&Resume{},
 	}
 }

@@ -17,7 +17,7 @@ type FetchHandler struct {
 
 // Start begins a fetch across all sources in the background.
 func (h *FetchHandler) Start(c *gin.Context) {
-	run, err := h.Service.StartRun("manual")
+	run, err := h.Service.StartRun(uid(c), "manual")
 	if errors.Is(err, ingest.ErrRunInProgress) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
@@ -33,7 +33,7 @@ func (h *FetchHandler) Start(c *gin.Context) {
 func (h *FetchHandler) List(c *gin.Context) {
 	var runs []models.FetchRun
 	err := h.DB.WithContext(c.Request.Context()).
-		Order("id DESC").Limit(queryInt(c, "limit", 20, 100)).Find(&runs).Error
+		Where("user_id = ?", uid(c)).Order("id DESC").Limit(queryInt(c, "limit", 20, 100)).Find(&runs).Error
 	if err != nil {
 		dbError(c, err)
 		return
@@ -47,7 +47,7 @@ func (h *FetchHandler) Get(c *gin.Context) {
 		return
 	}
 	var run models.FetchRun
-	if err := h.DB.WithContext(c.Request.Context()).First(&run, id).Error; err != nil {
+	if err := h.DB.WithContext(c.Request.Context()).Where("user_id = ?", uid(c)).First(&run, id).Error; err != nil {
 		dbError(c, err)
 		return
 	}

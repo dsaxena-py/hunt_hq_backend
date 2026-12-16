@@ -1,22 +1,29 @@
 package router
 
 import (
-	"crypto/subtle"
+	"errors"
 	"net/http"
-	"strings"
 
+	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/handlers"
 	"github.com/gin-gonic/gin"
 )
 
-// requireToken rejects requests without "Authorization: Bearer <token>".
-func requireToken(token string) gin.HandlerFunc {
-	want := []byte(token)
+// requireUser rejects requests without a valid session token and stores the
+// signed-in user on the request.
+func requireUser(svc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		got, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
-		if !ok || subtle.ConstantTimeCompare([]byte(got), want) != 1 {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		user, err := svc.Authenticate(c.Request.Context(), handlers.BearerToken(c))
+		if errors.Is(err, auth.ErrInvalidSession) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "sign in required"})
 			return
 		}
+		if err != nil {
+			c.Error(err)
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			return
+		}
+		handlers.SetUser(c, user)
 		c.Next()
 	}
 }

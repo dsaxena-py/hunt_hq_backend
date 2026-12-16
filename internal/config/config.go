@@ -17,8 +17,9 @@ type Config struct {
 	Port string
 	DB   DBConfig
 
-	// APIToken, if set, is required as "Authorization: Bearer <token>" on /api/v1.
-	APIToken string
+	// SignupsEnabled allows new accounts. Turn it off once everyone who needs
+	// an account has one.
+	SignupsEnabled bool
 
 	JSearchAPIKey  string
 	JSearchBaseURL string // override for testing; defaults to the public API
@@ -77,7 +78,7 @@ func Load() (*Config, error) {
 		Env:  getEnv("APP_ENV", "development"),
 		Port: getEnv("PORT", "8080"),
 
-		APIToken:          os.Getenv("API_TOKEN"),
+		SignupsEnabled:    getEnvBool("SIGNUPS_ENABLED", true),
 		JSearchAPIKey:     os.Getenv("JSEARCH_API_KEY"),
 		JSearchBaseURL:    os.Getenv("JSEARCH_BASE_URL"),
 		FetchSchedule:     getEnvAllowEmpty("FETCH_SCHEDULE", "45 8 * * *"),

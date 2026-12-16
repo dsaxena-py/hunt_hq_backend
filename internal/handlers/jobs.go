@@ -21,7 +21,7 @@ var validStatuses = map[string]bool{
 // Filters: status, route (auto|manual), ats, q (title/company search).
 // Paging: limit (default 50, max 200), offset.
 func (h *JobsHandler) List(c *gin.Context) {
-	q := h.DB.WithContext(c.Request.Context()).Model(&models.Job{})
+	q := h.DB.WithContext(c.Request.Context()).Model(&models.Job{}).Where("user_id = ?", uid(c))
 	if s := c.Query("status"); s != "" {
 		q = q.Where("status = ?", s)
 	}
@@ -59,7 +59,7 @@ func (h *JobsHandler) Get(c *gin.Context) {
 		return
 	}
 	var job models.Job
-	if err := h.DB.WithContext(c.Request.Context()).First(&job, id).Error; err != nil {
+	if err := h.DB.WithContext(c.Request.Context()).Where("user_id = ?", uid(c)).First(&job, id).Error; err != nil {
 		dbError(c, err)
 		return
 	}
@@ -86,7 +86,7 @@ func (h *JobsHandler) Update(c *gin.Context) {
 	}
 	var job models.Job
 	db := h.DB.WithContext(c.Request.Context())
-	if err := db.First(&job, id).Error; err != nil {
+	if err := db.Where("user_id = ?", uid(c)).First(&job, id).Error; err != nil {
 		dbError(c, err)
 		return
 	}

@@ -1,6 +1,9 @@
 package router
 
 import (
+	"time"
+
+	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/handlers"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
 	"github.com/gin-gonic/gin"
@@ -8,42 +11,66 @@ import (
 )
 
 type Deps struct {
-	DB       *gorm.DB
-	Ingest   *ingest.Service
-	APIToken string
+	DB             *gorm.DB
+	Ingest         *ingest.Service
+	Auth           *auth.Service
+	SignupsEnabled bool
 }
 
 func New(d Deps) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
+	r.MaxMultipartMemory = 8 << 20
 
 	health := &handlers.HealthHandler{DB: d.DB}
 	r.GET("/health", health.Health)
 
 	api := r.Group("/api/v1")
-	if d.APIToken != "" {
-		api.Use(requireToken(d.APIToken))
+
+	// Client IPs come from X-Forwarded-For, which the dashboard sets from the
+	// visitor's address (gin trusts it by default). The per-email limit
+	// applies regardless.
+	authH := &handlers.AuthHandler{
+		Auth:               d.Auth,
+		SignupsEnabled:     d.SignupsEnabled,
+		SignInIPLimiter:    auth.NewLimiter(30, 15*time.Minute),
+		SignInEmailLimiter: auth.NewLimiter(10, 15*time.Minute),
+		SignUpLimiter:      auth.NewLimiter(10, time.Hour),
 	}
+	api.POST("/auth/signup", authH.SignUp)
+	api.POST("/auth/signin", authH.SignIn)
+
+	// Everything below needs a signed-in user.
+	priv := api.Group("", requireUser(d.Auth))
+	priv.POST("/auth/signout", authH.SignOut)
+	priv.GET("/auth/me", authH.Me)
+
+	profile := &handlers.ProfileHandler{DB: d.DB}
+	priv.GET("/profile", profile.Get)
+	priv.PUT("/profile", profile.Update)
+	priv.PUT("/profile/resume", profile.UploadResume)
+	priv.GET("/profile/resume", profile.DownloadResume)
+	priv.DELETE("/profile/resume", profile.DeleteResume)
 
 	jobs := &handlers.JobsHandler{DB: d.DB}
-	api.GET("/jobs", jobs.List)
-	api.GET("/jobs/:id", jobs.Get)
-	api.PATCH("/jobs/:id", jobs.Update)
+	priv.GET("/jobs", jobs.List)
+	priv.GET("/jobs/:id", jobs.Get)
+	priv.PATCH("/jobs/:id", jobs.Update)
 
 	src := &handlers.SourcesHandler{DB: d.DB}
-	api.GET("/search-queries", src.ListSearchQueries)
-	api.POST("/search-queries", src.CreateSearchQuery)
-	api.PATCH("/search-queries/:id", src.UpdateSearchQuery)
-	api.DELETE("/search-queries/:id", src.DeleteSearchQuery)
-	api.GET("/workday-companies", src.ListWorkdayCompanies)
-	api.POST("/workday-companies", src.CreateWorkdayCompany)
-	api.PATCH("/workday-companies/:id", src.UpdateWorkdayCompany)
-	api.DELETE("/workday-companies/:id", src.DeleteWorkdayCompany)
+	priv.GET("/search-queries", src.ListSearchQueries)
+	priv.POST("/search-queries", src.CreateSearchQuery)
+	priv.PATCH("/search-queries/:id", src.UpdateSearchQuery)
+	priv.DELETE("/search-queries/:id", src.DeleteSearchQuery)
+	priv.GET("/workday-companies", src.ListWorkdayCompanies)
+	priv.POST("/workday-companies", src.CreateWorkdayCompany)
+	priv.PATCH("/workday-companies/:id", src.UpdateWorkdayCompany)
+	priv.DELETE("/workday-companies/:id", src.DeleteWorkdayCompany)
 
 	fetch := &handlers.FetchHandler{DB: d.DB, Service: d.Ingest}
-	api.POST("/fetch-runs", fetch.Start)
-	api.GET("/fetch-runs", fetch.List)
-	api.GET("/fetch-runs/:id", fetch.Get)
+	priv.POST("/fetch-runs", fetch.Start)
+	priv.GET("/fetch-runs", fetch.List)
+	priv.GET("/fetch-runs/:id", fetch.Get)
 
 	return r
 }

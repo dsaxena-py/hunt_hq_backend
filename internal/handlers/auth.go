@@ -1,0 +1,112 @@
+package handlers
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/gin-gonic/gin"
+)
+
+type AuthHandler struct {
+	Auth               *auth.Service
+	SignupsEnabled     bool
+	SignInIPLimiter    *auth.Limiter // sign-in attempts per client IP
+	SignInEmailLimiter *auth.Limiter // sign-in attempts per email
+	SignUpLimiter      *auth.Limiter // sign-ups per client IP
+}
+
+type sessionResponse struct {
+	Token     string       `json:"token"`
+	ExpiresAt time.Time    `json:"expires_at"`
+	User      *models.User `json:"user"`
+}
+
+type signUpRequest struct {
+	Email     string `json:"email"`
+	Password  string `json:"password"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+}
+
+func (h *AuthHandler) SignUp(c *gin.Context) {
+	if !h.SignupsEnabled {
+		c.JSON(http.StatusForbidden, gin.H{"error": "sign-ups are closed"})
+		return
+	}
+	if h.SignUpLimiter != nil && !h.SignUpLimiter.Allow(c.ClientIP()) {
+		tooMany(c)
+		return
+	}
+	var req signUpRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		badRequest(c, "invalid request")
+		return
+	}
+	user, token, expires, err := h.Auth.SignUp(c.Request.Context(), req.Email, req.Password, req.FirstName, req.LastName)
+	var verr auth.ValidationError
+	switch {
+	case errors.As(err, &verr):
+		badRequest(c, verr.Msg)
+	case errors.Is(err, auth.ErrEmailTaken):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case err != nil:
+		dbError(c, err)
+	default:
+		c.JSON(http.StatusCreated, sessionResponse{Token: token, ExpiresAt: expires, User: user})
+	}
+}
+
+type signInRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+func (h *AuthHandler) SignIn(c *gin.Context) {
+	var req signInRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		badRequest(c, "invalid request")
+		return
+	}
+	if (h.SignInIPLimiter != nil && !h.SignInIPLimiter.Allow(c.ClientIP())) ||
+		(h.SignInEmailLimiter != nil && !h.SignInEmailLimiter.Allow(auth.NormalizeEmail(req.Email))) {
+		tooMany(c)
+		return
+	}
+	user, token, expires, err := h.Auth.SignIn(c.Request.Context(), req.Email, req.Password)
+	switch {
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+	case err != nil:
+		dbError(c, err)
+	default:
+		c.JSON(http.StatusOK, sessionResponse{Token: token, ExpiresAt: expires, User: user})
+	}
+}
+
+// SignOut ends the current session. Requires auth.
+func (h *AuthHandler) SignOut(c *gin.Context) {
+	if err := h.Auth.SignOut(c.Request.Context(), BearerToken(c)); err != nil {
+		dbError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// Me returns the signed-in user. Requires auth.
+func (h *AuthHandler) Me(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"user": currentUser(c)})
+}
+
+// BearerToken returns the token from "Authorization: Bearer <token>".
+func BearerToken(c *gin.Context) string {
+	t, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	return strings.TrimSpace(t)
+}
+
+func tooMany(c *gin.Context) {
+	c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many attempts, try again in a few minutes"})
+}

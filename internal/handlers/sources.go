@@ -67,7 +67,7 @@ func (r searchQueryRequest) apply(q *models.SearchQuery) string {
 
 func (h *SourcesHandler) ListSearchQueries(c *gin.Context) {
 	var out []models.SearchQuery
-	if err := h.DB.WithContext(c.Request.Context()).Order("id").Find(&out).Error; err != nil {
+	if err := h.DB.WithContext(c.Request.Context()).Where("user_id = ?", uid(c)).Order("id").Find(&out).Error; err != nil {
 		dbError(c, err)
 		return
 	}
@@ -80,7 +80,7 @@ func (h *SourcesHandler) CreateSearchQuery(c *gin.Context) {
 		badRequest(c, err.Error())
 		return
 	}
-	q := models.SearchQuery{Country: "us", DatePosted: "3days", NumPages: 1, Enabled: true}
+	q := models.SearchQuery{UserID: uid(c), Country: "us", DatePosted: "3days", NumPages: 1, Enabled: true}
 	if msg := req.apply(&q); msg != "" {
 		badRequest(c, msg)
 		return
@@ -104,7 +104,7 @@ func (h *SourcesHandler) UpdateSearchQuery(c *gin.Context) {
 	}
 	db := h.DB.WithContext(c.Request.Context())
 	var q models.SearchQuery
-	if err := db.First(&q, id).Error; err != nil {
+	if err := db.Where("user_id = ?", uid(c)).First(&q, id).Error; err != nil {
 		dbError(c, err)
 		return
 	}
@@ -154,7 +154,7 @@ func (r workdayCompanyRequest) apply(w *models.WorkdayCompany) string {
 
 func (h *SourcesHandler) ListWorkdayCompanies(c *gin.Context) {
 	var out []models.WorkdayCompany
-	if err := h.DB.WithContext(c.Request.Context()).Order("name").Find(&out).Error; err != nil {
+	if err := h.DB.WithContext(c.Request.Context()).Where("user_id = ?", uid(c)).Order("name").Find(&out).Error; err != nil {
 		dbError(c, err)
 		return
 	}
@@ -167,7 +167,7 @@ func (h *SourcesHandler) CreateWorkdayCompany(c *gin.Context) {
 		badRequest(c, err.Error())
 		return
 	}
-	w := models.WorkdayCompany{Enabled: true}
+	w := models.WorkdayCompany{UserID: uid(c), Enabled: true}
 	if msg := req.apply(&w); msg != "" {
 		badRequest(c, msg)
 		return
@@ -195,7 +195,7 @@ func (h *SourcesHandler) UpdateWorkdayCompany(c *gin.Context) {
 	}
 	db := h.DB.WithContext(c.Request.Context())
 	var w models.WorkdayCompany
-	if err := db.First(&w, id).Error; err != nil {
+	if err := db.Where("user_id = ?", uid(c)).First(&w, id).Error; err != nil {
 		dbError(c, err)
 		return
 	}
@@ -204,6 +204,10 @@ func (h *SourcesHandler) UpdateWorkdayCompany(c *gin.Context) {
 		return
 	}
 	if err := db.Save(&w).Error; err != nil {
+		if strings.Contains(err.Error(), "duplicate key") {
+			c.JSON(http.StatusConflict, gin.H{"error": "this careers URL is already added"})
+			return
+		}
 		dbError(c, err)
 		return
 	}
@@ -219,7 +223,7 @@ func (h *SourcesHandler) delete(c *gin.Context, model any) {
 	if !ok {
 		return
 	}
-	res := h.DB.WithContext(c.Request.Context()).Delete(model, id)
+	res := h.DB.WithContext(c.Request.Context()).Where("user_id = ?", uid(c)).Delete(model, id)
 	if res.Error != nil {
 		dbError(c, res.Error)
 		return

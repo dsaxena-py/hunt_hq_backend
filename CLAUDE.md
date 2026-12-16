@@ -13,7 +13,9 @@ Go API for Hunt HQ, built with Gin and Gorm on PostgreSQL (hosted on Supabase). 
 - `internal/config/`: env-based config (`.env` loaded via godotenv; real env vars take precedence)
 - `internal/database/`: Gorm connection, pool settings, AutoMigrate
 - `internal/models/`: Gorm models; register each in `models.All()` so it's auto-migrated
-- `internal/handlers/`, `internal/router/`: Gin handlers and routes; API routes go under `/api/v1`, protected by `API_TOKEN`
+- `internal/handlers/`, `internal/router/`: Gin handlers and routes; API routes go under `/api/v1`. All but sign-up/sign-in need a session token (`internal/auth`).
+- Multi-user: every Job, SearchQuery, WorkdayCompany and FetchRun has a `user_id`. Always filter queries by `uid(c)`; return 404 (not 403) for other users' records.
+- Keep `go 1.25.0` in go.mod: when adding dependencies, run `GOTOOLCHAIN=go1.25.0 go get ...` and pin versions that don't need a newer Go.
 - `internal/sources/`: job fetchers (JSearch, Workday); `internal/ingest/`: storing, merging duplicates, apply routing; `internal/scheduler/`: daily fetch
 - Apply routing: only Greenhouse, Lever and Ashby links whose board slug matches the employer are `auto`. Google for Jobs sometimes attaches other companies' postings to a job, and JSearch marks job boards like Indeed as `is_direct`, so don't relax this.
 - This cloud session can't reach api.openwebninja.com or myworkdayjobs.com; test with the fixtures in `internal/sources/*/testdata` and `JSEARCH_BASE_URL` pointed at a stand-in server.

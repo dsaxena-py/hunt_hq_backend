@@ -29,18 +29,18 @@ type Service struct {
 	WorkdayMaxAgeDays int
 
 	mu      sync.Mutex
-	running bool
+	running map[uint]bool // users with a fetch in progress
 }
 
 // Store saves jobs, merging any that match an existing job. It returns how
 // many new jobs were created.
-func (s *Service) Store(ctx context.Context, jobs []sources.Job, searchQueryID *uint) (int, error) {
+func (s *Service) Store(ctx context.Context, userID uint, jobs []sources.Job, searchQueryID *uint) (int, error) {
 	created := 0
 	for _, sj := range jobs {
 		if sj.Title == "" || sj.Company == "" {
 			continue
 		}
-		ok, err := s.storeOne(ctx, sj, searchQueryID)
+		ok, err := s.storeOne(ctx, userID, sj, searchQueryID)
 		if err != nil {
 			return created, err
 		}
@@ -51,12 +51,12 @@ func (s *Service) Store(ctx context.Context, jobs []sources.Job, searchQueryID *
 	return created, nil
 }
 
-func (s *Service) storeOne(ctx context.Context, sj sources.Job, searchQueryID *uint) (bool, error) {
+func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, searchQueryID *uint) (bool, error) {
 	key := DedupeKey(sj.Company, sj.Title, sj.Location)
 	opts := toModelOptions(sj.ApplyOptions)
 
 	var existing models.Job
-	err := s.DB.WithContext(ctx).Where("dedupe_key = ?", key).First(&existing).Error
+	err := s.DB.WithContext(ctx).Where("user_id = ? AND dedupe_key = ?", userID, key).First(&existing).Error
 	switch {
 	case err == nil:
 		merged, changed := mergeOptions(existing.ApplyOptions, opts)
@@ -84,6 +84,7 @@ func (s *Service) storeOne(ctx context.Context, sj sources.Job, searchQueryID *u
 
 	link, atsName, route := Route(sj.Company, opts)
 	j := models.Job{
+		UserID:         userID,
 		DedupeKey:      key,
 		Source:         sj.Source,
 		ExternalID:     sj.ExternalID,
@@ -117,24 +118,14 @@ func (s *Service) storeOne(ctx context.Context, sj sources.Job, searchQueryID *u
 	return true, nil
 }
 
-// StartRun records a new fetch run and runs it in the background.
-// It returns ErrRunInProgress if one is already running.
-func (s *Service) StartRun(trigger string) (*models.FetchRun, error) {
-	s.mu.Lock()
-	if s.running {
-		s.mu.Unlock()
-		return nil, ErrRunInProgress
-	}
-	s.running = true
-	s.mu.Unlock()
-
-	run := &models.FetchRun{StartedAt: time.Now(), Trigger: trigger}
-	if err := s.DB.Create(run).Error; err != nil {
-		s.setRunning(false)
+// StartRun records a new fetch run for a user and runs it in the background.
+// It returns ErrRunInProgress if one is already running for that user.
+func (s *Service) StartRun(userID uint, trigger string) (*models.FetchRun, error) {
+	run, err := s.begin(userID, trigger)
+	if err != nil {
 		return nil, err
 	}
 	go func() {
-		defer s.setRunning(false)
 		// Generous limit: JSearch can take several seconds per page.
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
@@ -143,22 +134,65 @@ func (s *Service) StartRun(trigger string) (*models.FetchRun, error) {
 	return run, nil
 }
 
-func (s *Service) setRunning(v bool) {
+// RunScheduled fetches jobs for every user with an enabled search or Workday
+// company, one user at a time.
+func (s *Service) RunScheduled(ctx context.Context) {
+	var userIDs []uint
+	err := s.DB.WithContext(ctx).Raw(`
+		SELECT user_id FROM search_queries WHERE enabled AND user_id <> 0
+		UNION
+		SELECT user_id FROM workday_companies WHERE enabled AND user_id <> 0`).Scan(&userIDs).Error
+	if err != nil {
+		log.Printf("scheduled fetch: list users: %v", err)
+		return
+	}
+	for _, id := range userIDs {
+		run, err := s.begin(id, "schedule")
+		if err != nil {
+			log.Printf("scheduled fetch for user %d: %v", id, err)
+			continue
+		}
+		s.execute(ctx, run)
+	}
+}
+
+func (s *Service) begin(userID uint, trigger string) (*models.FetchRun, error) {
 	s.mu.Lock()
-	s.running = v
+	if s.running == nil {
+		s.running = map[uint]bool{}
+	}
+	if s.running[userID] {
+		s.mu.Unlock()
+		return nil, ErrRunInProgress
+	}
+	s.running[userID] = true
+	s.mu.Unlock()
+
+	run := &models.FetchRun{UserID: userID, StartedAt: time.Now(), Trigger: trigger}
+	if err := s.DB.Create(run).Error; err != nil {
+		s.done(userID)
+		return nil, err
+	}
+	return run, nil
+}
+
+func (s *Service) done(userID uint) {
+	s.mu.Lock()
+	delete(s.running, userID)
 	s.mu.Unlock()
 }
 
 func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
+	defer s.done(run.UserID)
 	var errs []string
 	fail := func(format string, a ...any) {
 		msg := fmt.Sprintf(format, a...)
-		log.Printf("fetch run %d: %s", run.ID, msg)
+		log.Printf("fetch run %d (user %d): %s", run.ID, run.UserID, msg)
 		errs = append(errs, msg)
 	}
 
 	var queries []models.SearchQuery
-	if err := s.DB.WithContext(ctx).Where("enabled = ?", true).Find(&queries).Error; err != nil {
+	if err := s.DB.WithContext(ctx).Where("user_id = ? AND enabled = ?", run.UserID, true).Find(&queries).Error; err != nil {
 		fail("load search queries: %v", err)
 	}
 	for _, q := range queries {
@@ -181,7 +215,7 @@ func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 		}
 		run.Found += len(res.Jobs)
 		id := q.ID
-		n, err := s.Store(ctx, res.Jobs, &id)
+		n, err := s.Store(ctx, run.UserID, res.Jobs, &id)
 		run.Created += n
 		if err != nil {
 			fail("store jsearch %q: %v", q.Query, err)
@@ -189,7 +223,7 @@ func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 	}
 
 	var companies []models.WorkdayCompany
-	if err := s.DB.WithContext(ctx).Where("enabled = ?", true).Find(&companies).Error; err != nil {
+	if err := s.DB.WithContext(ctx).Where("user_id = ? AND enabled = ?", run.UserID, true).Find(&companies).Error; err != nil {
 		fail("load workday companies: %v", err)
 	}
 	for _, c := range companies {
@@ -203,7 +237,7 @@ func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 			fail("workday %s: %v", c.Name, err)
 		}
 		run.Found += len(jobs)
-		n, err := s.Store(ctx, jobs, nil)
+		n, err := s.Store(ctx, run.UserID, jobs, nil)
 		run.Created += n
 		if err != nil {
 			fail("store workday %s: %v", c.Name, err)
@@ -216,5 +250,5 @@ func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 	if err := s.DB.Save(run).Error; err != nil {
 		log.Printf("fetch run %d: save result: %v", run.ID, err)
 	}
-	log.Printf("fetch run %d finished: %d found, %d new, %d errors", run.ID, run.Found, run.Created, len(errs))
+	log.Printf("fetch run %d (user %d) finished: %d found, %d new, %d errors", run.ID, run.UserID, run.Found, run.Created, len(errs))
 }

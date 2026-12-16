@@ -34,12 +34,24 @@ Jobs are merged when the same company, title and location show up again. Each jo
 - `auto`: it has a Greenhouse, Lever or Ashby link on the employer's own board, so Hunt HQ can apply later.
 - `manual`: LinkedIn, Indeed, Workday and other sites, which you apply to yourself.
 
+### Accounts
+
+Each user signs up with an email and password (hashed with bcrypt). Signing in returns a session token, valid for 30 days and extended while in use; send it as `Authorization: Bearer <token>`. Jobs, searches, Workday companies and fetches belong to the user who created them. The first account to sign up takes over any data created before accounts existed.
+
+Sign-in is limited to 10 attempts per email and 30 per IP address every 15 minutes. Set `SIGNUPS_ENABLED=false` to stop new accounts.
+
 ### API
 
-All routes are under `/api/v1` and need `Authorization: Bearer $API_TOKEN` when `API_TOKEN` is set.
+All routes are under `/api/v1`. Everything except sign-up and sign-in needs a session token.
 
 | Method | Path | Purpose |
 |---|---|---|
+| POST | `/auth/signup` | `{"email", "password", "first_name", "last_name"}` → `{"token", "expires_at", "user"}` |
+| POST | `/auth/signin` | `{"email", "password"}` → `{"token", "expires_at", "user"}` |
+| POST | `/auth/signout` | End this session |
+| GET | `/auth/me` | The signed-in user |
+| GET, PUT | `/profile` | Contact details, links, work authorization, preferences (PUT replaces all fields) |
+| PUT, GET, DELETE | `/profile/resume` | Upload (multipart `file`, PDF or DOCX up to 5 MB), download or remove the resume |
 | GET | `/jobs?status=&route=&ats=&q=&limit=&offset=` | List jobs, newest first |
 | GET | `/jobs/:id` | One job, with description |
 | PATCH | `/jobs/:id` | `{"status": "new" \| "ready" \| "applied" \| "skipped"}` |
@@ -50,18 +62,18 @@ All routes are under `/api/v1` and need `Authorization: Bearer $API_TOKEN` when 
 | POST | `/fetch-runs` | Fetch now (runs in the background) |
 | GET | `/fetch-runs`, `/fetch-runs/:id` | Fetch history and errors |
 
-Example:
+Example (`TOKEN` is the `token` returned by sign-up or sign-in):
 
 ```bash
 curl -X POST localhost:8080/api/v1/search-queries \
-  -H "Authorization: Bearer $API_TOKEN" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"query": "growth engineer in new york", "date_posted": "3days", "num_pages": 1}'
 
 curl -X POST localhost:8080/api/v1/workday-companies \
-  -H "Authorization: Bearer $API_TOKEN" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"name": "NVIDIA", "careers_url": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite", "search_text": "growth"}'
 
-curl -X POST localhost:8080/api/v1/fetch-runs -H "Authorization: Bearer $API_TOKEN"
+curl -X POST localhost:8080/api/v1/fetch-runs -H "Authorization: Bearer $TOKEN"
 ```
 
 ## Layout
@@ -70,6 +82,7 @@ curl -X POST localhost:8080/api/v1/fetch-runs -H "Authorization: Bearer $API_TOK
 cmd/server/          entrypoint
 internal/config/     env-based configuration
 internal/database/   Postgres connection, pool settings, migrations
+internal/auth/       accounts: password hashing, sessions, sign-in rate limits
 internal/ats/        recognizes Greenhouse, Lever, Ashby, Workday, ... from apply links
 internal/handlers/   HTTP handlers
 internal/ingest/     stores jobs, merges duplicates, picks apply links, runs fetches

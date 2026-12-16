@@ -2,6 +2,7 @@
 package scheduler
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"time"
@@ -19,9 +20,9 @@ func Start(spec, timezone string, svc *ingest.Service) (*cron.Cron, error) {
 	}
 	c := cron.New(cron.WithLocation(loc))
 	id, err := c.AddFunc(spec, func() {
-		if _, err := svc.StartRun("schedule"); err != nil {
-			log.Printf("scheduled fetch: %v", err)
-		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+		defer cancel()
+		svc.RunScheduled(ctx)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("FETCH_SCHEDULE %q: %w", spec, err)

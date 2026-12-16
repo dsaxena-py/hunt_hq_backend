@@ -5,10 +5,12 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/config"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/database"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
@@ -51,9 +53,18 @@ func main() {
 	if cfg.JSearchAPIKey == "" {
 		log.Println("warning: JSEARCH_API_KEY is not set; JSearch queries will be skipped")
 	}
-	if cfg.APIToken == "" {
-		log.Println("warning: API_TOKEN is not set; /api/v1 is open to anyone who can reach this server")
+	if os.Getenv("API_TOKEN") != "" {
+		log.Println("note: API_TOKEN is no longer used; the API now uses account sign-in")
 	}
+	authSvc := &auth.Service{DB: db}
+	go func() {
+		// Clean up expired sessions once a day.
+		for ; ; time.Sleep(24 * time.Hour) {
+			if err := authSvc.DeleteExpiredSessions(context.Background()); err != nil {
+				log.Printf("delete expired sessions: %v", err)
+			}
+		}
+	}()
 
 	if cfg.FetchSchedule != "" {
 		cr, err := scheduler.Start(cfg.FetchSchedule, cfg.FetchTimezone, svc)
@@ -65,7 +76,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router.New(router.Deps{DB: db, Ingest: svc, APIToken: cfg.APIToken}),
+		Handler:           router.New(router.Deps{DB: db, Ingest: svc, Auth: authSvc, SignupsEnabled: cfg.SignupsEnabled}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

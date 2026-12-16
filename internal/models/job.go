@@ -26,9 +26,11 @@ type Job struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 
+	UserID uint `gorm:"not null;default:0;uniqueIndex:idx_jobs_user_dedupe,priority:1" json:"-"`
+
 	// DedupeKey identifies the same opening across sources:
-	// normalized company + title + location.
-	DedupeKey string `gorm:"uniqueIndex;not null" json:"-"`
+	// normalized company + title + location. Unique per user.
+	DedupeKey string `gorm:"not null;uniqueIndex:idx_jobs_user_dedupe,priority:2" json:"-"`
 
 	Source     string `gorm:"index;not null" json:"source"` // jsearch, workday
 	ExternalID string `gorm:"index" json:"external_id"`     // id within the source
