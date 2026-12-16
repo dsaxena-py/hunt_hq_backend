@@ -38,12 +38,21 @@ type Service struct {
 // Store saves jobs, merging any that match an existing job. It returns how
 // many new jobs were created.
 func (s *Service) Store(ctx context.Context, userID uint, jobs []sources.Job, searchQueryID *uint) (int, error) {
+	return s.store(ctx, userID, jobs, searchQueryID, nil)
+}
+
+// store saves the jobs that pass keep (all of them when keep is nil).
+func (s *Service) store(ctx context.Context, userID uint, jobs []sources.Job, searchQueryID *uint, keep func(sources.Job, string) bool) (int, error) {
 	created := 0
 	for _, sj := range jobs {
 		if sj.Title == "" || sj.Company == "" {
 			continue
 		}
-		ok, err := s.storeOne(ctx, userID, sj, searchQueryID)
+		site := WorkSite(sj)
+		if keep != nil && !keep(sj, site) {
+			continue
+		}
+		ok, err := s.storeOne(ctx, userID, sj, site, searchQueryID)
 		if err != nil {
 			return created, err
 		}
@@ -54,7 +63,7 @@ func (s *Service) Store(ctx context.Context, userID uint, jobs []sources.Job, se
 	return created, nil
 }
 
-func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, searchQueryID *uint) (bool, error) {
+func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, site string, searchQueryID *uint) (bool, error) {
 	key := DedupeKey(sj.Company, sj.Title, sj.Location)
 	opts := toModelOptions(sj.ApplyOptions)
 
@@ -65,6 +74,10 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sea
 		merged, changed := mergeOptions(existing.ApplyOptions, opts)
 		if existing.Description == "" && sj.Description != "" {
 			existing.Description = sj.Description
+			changed = true
+		}
+		if existing.WorkSite == "" && site != "" {
+			existing.WorkSite = site
 			changed = true
 		}
 		if existing.SalaryMin == nil && sj.SalaryMin != nil {
@@ -103,6 +116,7 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sea
 		State:          sj.State,
 		Country:        sj.Country,
 		IsRemote:       sj.IsRemote,
+		WorkSite:       site,
 		SalaryMin:      sj.SalaryMin,
 		SalaryMax:      sj.SalaryMax,
 		SalaryPeriod:   sj.SalaryPeriod,
@@ -207,10 +221,10 @@ func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 			break
 		}
 		res, err := s.JSearch.Search(ctx, jsearch.SearchParams{
-			Query:           q.Query,
+			Query:           SearchText(q),
 			Country:         q.Country,
 			DatePosted:      q.DatePosted,
-			RemoteOnly:      q.RemoteOnly,
+			RemoteOnly:      q.WorkSite == models.WorkSiteRemote,
 			EmploymentTypes: q.EmploymentTypes,
 			JobRequirements: q.JobRequirements,
 			NumPages:        q.NumPages,
@@ -221,8 +235,16 @@ func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 		}
 		run.Found += len(res.Jobs)
 		id := q.ID
-		n, err := s.Store(ctx, run.UserID, res.Jobs, &id)
+		kept := 0
+		n, err := s.store(ctx, run.UserID, res.Jobs, &id, func(j sources.Job, site string) bool {
+			ok := Matches(q, j, site)
+			if ok {
+				kept++
+			}
+			return ok
+		})
 		run.Created += n
+		run.Filtered += countValid(res.Jobs) - kept
 		if err != nil {
 			fail("store jsearch %q: %v", q.Query, err)
 		}
@@ -257,4 +279,14 @@ func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 		log.Printf("fetch run %d: save result: %v", run.ID, err)
 	}
 	log.Printf("fetch run %d (user %d) finished: %d found, %d new, %d errors", run.ID, run.UserID, run.Found, run.Created, len(errs))
+}
+
+func countValid(jobs []sources.Job) int {
+	n := 0
+	for _, j := range jobs {
+		if j.Title != "" && j.Company != "" {
+			n++
+		}
+	}
+	return n
 }

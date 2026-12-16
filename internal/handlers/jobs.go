@@ -18,7 +18,7 @@ var validStatuses = map[string]bool{
 }
 
 // List returns jobs, newest first.
-// Filters: status, route (auto|manual), ats, q (title/company search).
+// Filters: status, route (auto|manual), work_site, ats, q (title/company search).
 // Paging: limit (default 50, max 200), offset.
 func (h *JobsHandler) List(c *gin.Context) {
 	q := h.DB.WithContext(c.Request.Context()).Model(&models.Job{}).Where("user_id = ?", uid(c))
@@ -27,6 +27,9 @@ func (h *JobsHandler) List(c *gin.Context) {
 	}
 	if r := c.Query("route"); r != "" {
 		q = q.Where("apply_route = ?", r)
+	}
+	if w := c.Query("work_site"); w != "" {
+		q = q.Where("work_site = ?", w)
 	}
 	if a := c.Query("ats"); a != "" {
 		q = q.Where("apply_ats = ?", a)

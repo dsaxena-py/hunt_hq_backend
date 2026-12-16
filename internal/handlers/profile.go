@@ -9,8 +9,10 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -20,13 +22,15 @@ import (
 const MaxResumeBytes = 5 << 20
 
 type ProfileHandler struct {
-	DB *gorm.DB
+	DB     *gorm.DB
+	Resume *resume.Service
 }
 
 type profileResponse struct {
-	Email   string          `json:"email"`
-	Profile *models.Profile `json:"profile"`
-	Resume  *models.Resume  `json:"resume"`
+	Email     string          `json:"email"`
+	Profile   *models.Profile `json:"profile"`
+	Resume    *models.Resume  `json:"resume"`
+	AIEnabled bool            `json:"ai_enabled"` // resumes are read and can be tailored
 }
 
 func (h *ProfileHandler) Get(c *gin.Context) {
@@ -37,7 +41,7 @@ func (h *ProfileHandler) Get(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
-	resp := profileResponse{Email: user.Email, Profile: &profile}
+	resp := profileResponse{Email: user.Email, Profile: &profile, AIEnabled: h.Resume.Enabled()}
 	var resume models.Resume
 	err := db.Omit("data").Where("user_id = ?", user.ID).First(&resume).Error
 	if err == nil {
@@ -239,17 +243,50 @@ func (h *ProfileHandler) UploadResume(c *gin.Context) {
 	if len(name) > 200 {
 		name = name[len(name)-200:]
 	}
-	r := models.Resume{UserID: uid(c), FileName: name, ContentType: contentType, Size: len(data), Data: data}
+	r := models.Resume{
+		UserID: uid(c), FileName: name, ContentType: contentType, Size: len(data), Data: data,
+		// Postgres keeps microseconds; the parse matches the row by this time.
+		CreatedAt: time.Now().UTC().Truncate(time.Microsecond),
+	}
+	if h.Resume.Enabled() {
+		r.ParseStatus = models.ResumeParsing
+	}
 	err = h.DB.WithContext(c.Request.Context()).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "user_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"created_at", "file_name", "content_type", "size", "data"}),
+		Columns: []clause.Column{{Name: "user_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"created_at", "file_name", "content_type", "size", "data",
+			"parse_status", "parse_error", "parsed"}),
 	}).Create(&r).Error
 	if err != nil {
 		dbError(c, err)
 		return
 	}
+	h.Resume.StartParse(r.UserID, r.CreatedAt)
 	r.Data = nil
 	c.JSON(http.StatusOK, gin.H{"resume": r})
+}
+
+// ReadResume reads the current resume again (after a failed read).
+func (h *ProfileHandler) ReadResume(c *gin.Context) {
+	if !h.Resume.Enabled() {
+		c.JSON(http.StatusConflict, gin.H{"error": resume.ErrNoAI.Error()})
+		return
+	}
+	db := h.DB.WithContext(c.Request.Context())
+	var r models.Resume
+	if err := db.Omit("data").Where("user_id = ?", uid(c)).First(&r).Error; err != nil {
+		dbError(c, err)
+		return
+	}
+	if r.ParseStatus == models.ResumeParsing {
+		c.JSON(http.StatusConflict, gin.H{"error": resume.ErrResumeNotReady.Error()})
+		return
+	}
+	if err := db.Model(&r).Updates(map[string]any{"parse_status": models.ResumeParsing, "parse_error": ""}).Error; err != nil {
+		dbError(c, err)
+		return
+	}
+	h.Resume.StartParse(r.UserID, r.CreatedAt)
+	c.JSON(http.StatusAccepted, gin.H{"resume": r})
 }
 
 func (h *ProfileHandler) DownloadResume(c *gin.Context) {

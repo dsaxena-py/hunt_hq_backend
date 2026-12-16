@@ -19,6 +19,9 @@ Go API for Hunt HQ, built with Gin and Gorm on PostgreSQL (hosted on Supabase). 
 - `internal/sources/`: job fetchers (JSearch, Workday); `internal/ingest/`: storing, merging duplicates, apply routing; `internal/scheduler/`: daily fetch
 - Apply routing: only Greenhouse, Lever and Ashby links whose board slug matches the employer are `auto`. Google for Jobs sometimes attaches other companies' postings to a job, and JSearch marks job boards like Indeed as `is_direct`, so don't relax this.
 - `internal/apply/`: preparing applications (Greenhouse questions, profile filling, Claude writer). Applications never go out without the user's approval; EEO/demographic questions are never answered automatically. Claude calls use the official Go SDK (`anthropic-sdk-go/v2`); tests use `testdata/` and stand-in servers (`GREENHOUSE_BASE_URL`, `ANTHROPIC_BASE_URL`).
+- `internal/resume/`: Claude reads the uploaded resume into `ResumeDoc` (`resumes.parsed`) and checks it against a job (`resume_reviews`). Claude only suggests: skills are added only when the user ticks them, and bullet rewrites must keep the same facts. `Tailor` builds the tailored resume from the user's selection without calling Claude, and `pdf.go` renders it. Background work is keyed by resume version (`resumes.created_at`), so a newer upload wins.
+- Gorm `datatypes.JSONType` columns need `not null;default:'{}'`: scanning NULL fails.
+- Search filters (`internal/ingest/filter.go`): work site and salary are filtered after fetching; jobs with unknown work site or no salary are kept (unless `salary_required`).
 - This cloud session can't reach api.openwebninja.com or myworkdayjobs.com; test with the fixtures in `internal/sources/*/testdata` and `JSEARCH_BASE_URL` pointed at a stand-in server.
 
 ## Database

@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/claude"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/config"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/database"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/router"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/scheduler"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/jsearch"
@@ -42,6 +44,10 @@ func main() {
 		log.Fatalf("migrate: %v", err)
 	}
 
+	if err := ingest.BackfillWorkSite(context.Background(), db); err != nil {
+		log.Printf("backfill work site: %v", err)
+	}
+
 	svc := &ingest.Service{
 		DB:                db,
 		JSearch:           jsearch.New(cfg.JSearchAPIKey),
@@ -62,10 +68,15 @@ func main() {
 		GreenhouseBaseURL: cfg.GreenhouseBaseURL,
 		MaxPerRun:         cfg.PrepareMaxPerRun,
 	}
+	resumes := &resume.Service{DB: db}
 	if cfg.AnthropicAPIKey != "" {
 		prep.Writer = apply.NewClaudeWriter(cfg.AnthropicAPIKey, cfg.ClaudeModel)
+		resumes.AI = resume.ClaudeAI{Client: claude.New(cfg.AnthropicAPIKey, cfg.ClaudeModel)}
 	} else {
-		log.Println("note: ANTHROPIC_API_KEY is not set; applications get profile answers only (no cover letters)")
+		log.Println("note: ANTHROPIC_API_KEY is not set; applications get profile answers only (no cover letters), and resumes aren't read or tailored")
+	}
+	if err := resumes.ResumePending(context.Background()); err != nil {
+		log.Printf("read pending resumes: %v", err)
 	}
 	if cfg.AutoPrepare {
 		svc.AfterScheduledFetch = prep.PrepareNew
@@ -91,7 +102,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router.New(router.Deps{DB: db, Ingest: svc, Auth: authSvc, Apply: prep, SignupsEnabled: cfg.SignupsEnabled}),
+		Handler:           router.New(router.Deps{DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, SignupsEnabled: cfg.SignupsEnabled}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

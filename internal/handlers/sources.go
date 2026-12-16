@@ -16,11 +16,23 @@ type SourcesHandler struct {
 
 var validDatePosted = map[string]bool{"all": true, "today": true, "3days": true, "week": true, "month": true}
 
+var validWorkSite = map[string]bool{models.WorkSiteAny: true, models.WorkSiteRemote: true, models.WorkSiteHybrid: true, models.WorkSiteOnsite: true}
+
+var validRequirements = map[string]bool{"under_3_years_experience": true, "more_than_3_years_experience": true, "no_experience": true, "no_degree": true}
+
+var validEmploymentTypes = map[string]bool{"FULLTIME": true, "CONTRACTOR": true, "PARTTIME": true, "INTERN": true}
+
 type searchQueryRequest struct {
-	Query           *string `json:"query"`
+	Role            *string `json:"role"`
+	Location        *string `json:"location"`
+	WorkSite        *string `json:"work_site"`
+	SalaryMin       *int    `json:"salary_min"`
+	SalaryMax       *int    `json:"salary_max"`
+	ClearSalaryMin  bool    `json:"clear_salary_min"`
+	ClearSalaryMax  bool    `json:"clear_salary_max"`
+	SalaryRequired  *bool   `json:"salary_required"`
 	Country         *string `json:"country"`
 	DatePosted      *string `json:"date_posted"`
-	RemoteOnly      *bool   `json:"remote_only"`
 	EmploymentTypes *string `json:"employment_types"`
 	JobRequirements *string `json:"job_requirements"`
 	NumPages        *int    `json:"num_pages"`
@@ -28,17 +40,35 @@ type searchQueryRequest struct {
 }
 
 func (r searchQueryRequest) apply(q *models.SearchQuery) string {
-	if r.Query != nil {
-		q.Query = strings.TrimSpace(*r.Query)
+	if r.Role != nil {
+		q.Role = strings.Join(strings.Fields(*r.Role), " ")
+	}
+	if r.Location != nil {
+		q.Location = strings.Join(strings.Fields(*r.Location), " ")
+	}
+	if r.WorkSite != nil {
+		q.WorkSite = *r.WorkSite
+	}
+	if r.SalaryMin != nil {
+		q.SalaryMin = r.SalaryMin
+	}
+	if r.SalaryMax != nil {
+		q.SalaryMax = r.SalaryMax
+	}
+	if r.ClearSalaryMin {
+		q.SalaryMin = nil
+	}
+	if r.ClearSalaryMax {
+		q.SalaryMax = nil
+	}
+	if r.SalaryRequired != nil {
+		q.SalaryRequired = *r.SalaryRequired
 	}
 	if r.Country != nil {
 		q.Country = strings.ToLower(strings.TrimSpace(*r.Country))
 	}
 	if r.DatePosted != nil {
 		q.DatePosted = *r.DatePosted
-	}
-	if r.RemoteOnly != nil {
-		q.RemoteOnly = *r.RemoteOnly
 	}
 	if r.EmploymentTypes != nil {
 		q.EmploymentTypes = strings.ToUpper(strings.ReplaceAll(*r.EmploymentTypes, " ", ""))
@@ -52,9 +82,33 @@ func (r searchQueryRequest) apply(q *models.SearchQuery) string {
 	if r.Enabled != nil {
 		q.Enabled = *r.Enabled
 	}
+	q.RemoteOnly = q.WorkSite == models.WorkSiteRemote
+	q.Query = q.Role
+	if q.Location != "" {
+		q.Query += " in " + q.Location
+	}
+	for _, t := range strings.Split(q.EmploymentTypes, ",") {
+		if t != "" && !validEmploymentTypes[t] {
+			return "employment types must be from: FULLTIME, CONTRACTOR, PARTTIME, INTERN"
+		}
+	}
+	for _, t := range strings.Split(q.JobRequirements, ",") {
+		if t != "" && !validRequirements[t] {
+			return "experience must be from: no_experience, under_3_years_experience, more_than_3_years_experience, no_degree"
+		}
+	}
 	switch {
-	case q.Query == "":
-		return "query is required, e.g. \"growth engineer in new york\""
+	case q.Role == "":
+		return "job role is required, e.g. \"growth engineer\""
+	case len(q.Role) > 120 || len(q.Location) > 120:
+		return "job role and location must be under 120 characters"
+	case !validWorkSite[q.WorkSite]:
+		return "work site must be one of: any, remote, hybrid, onsite"
+	case q.SalaryMin != nil && (*q.SalaryMin < 0 || *q.SalaryMin > 10_000_000),
+		q.SalaryMax != nil && (*q.SalaryMax < 0 || *q.SalaryMax > 10_000_000):
+		return "salary must be a yearly amount between 0 and 10,000,000"
+	case q.SalaryMin != nil && q.SalaryMax != nil && *q.SalaryMin > *q.SalaryMax:
+		return "minimum salary can't be more than the maximum"
 	case len(q.Country) != 2:
 		return "country must be a 2-letter code, e.g. us"
 	case !validDatePosted[q.DatePosted]:
@@ -80,7 +134,7 @@ func (h *SourcesHandler) CreateSearchQuery(c *gin.Context) {
 		badRequest(c, err.Error())
 		return
 	}
-	q := models.SearchQuery{UserID: uid(c), Country: "us", DatePosted: "3days", NumPages: 1, Enabled: true}
+	q := models.SearchQuery{UserID: uid(c), Country: "us", DatePosted: "3days", WorkSite: models.WorkSiteAny, NumPages: 1, Enabled: true}
 	if msg := req.apply(&q); msg != "" {
 		badRequest(c, msg)
 		return

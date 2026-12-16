@@ -23,6 +23,14 @@ type sessionResponse struct {
 	Token     string       `json:"token"`
 	ExpiresAt time.Time    `json:"expires_at"`
 	User      *models.User `json:"user"`
+	// HasResume tells the dashboard whether to send the user to onboarding.
+	HasResume bool `json:"has_resume"`
+}
+
+func (h *AuthHandler) hasResume(c *gin.Context, userID uint) bool {
+	var n int64
+	h.Auth.DB.WithContext(c.Request.Context()).Model(&models.Resume{}).Where("user_id = ?", userID).Count(&n)
+	return n > 0
 }
 
 type signUpRequest struct {
@@ -83,7 +91,7 @@ func (h *AuthHandler) SignIn(c *gin.Context) {
 	case err != nil:
 		dbError(c, err)
 	default:
-		c.JSON(http.StatusOK, sessionResponse{Token: token, ExpiresAt: expires, User: user})
+		c.JSON(http.StatusOK, sessionResponse{Token: token, ExpiresAt: expires, User: user, HasResume: h.hasResume(c, user.ID)})
 	}
 }
 
@@ -98,7 +106,8 @@ func (h *AuthHandler) SignOut(c *gin.Context) {
 
 // Me returns the signed-in user. Requires auth.
 func (h *AuthHandler) Me(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"user": currentUser(c)})
+	u := currentUser(c)
+	c.JSON(http.StatusOK, gin.H{"user": u, "has_resume": h.hasResume(c, u.ID)})
 }
 
 // BearerToken returns the token from "Authorization: Bearer <token>".

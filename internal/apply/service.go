@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ats"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/docx"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -223,10 +225,20 @@ func (s *Service) prepare(ctx context.Context, a Applicant, resume *models.Resum
 			open = append(open, q)
 		}
 	}
+	tailored := s.tailoredResume(ctx, j, resume)
+	if tailored != nil {
+		for i := range app.Answers {
+			if q := &app.Answers[i]; q.Type == models.FieldFile && q.Value == "(your uploaded resume)" {
+				q.Value = "(your resume tailored for this job: download it on the job page)"
+			}
+		}
+	}
 	if s.Writer != nil {
 		in := WriteInput{Applicant: a, JobTitle: j.Title, Company: j.Company, JobText: jobDesc, Questions: open}
-		if strings.HasSuffix(strings.ToLower(resume.FileName), ".docx") {
-			text, err := DocxText(resume.Data)
+		if tailored != nil {
+			in.ResumePDF = tailored
+		} else if strings.HasSuffix(strings.ToLower(resume.FileName), ".docx") {
+			text, err := docx.Text(resume.Data)
 			if err != nil {
 				return nil, err
 			}
@@ -321,4 +333,25 @@ func (s *Service) fail(ctx context.Context, userID, jobID uint, cause error) {
 	if err != nil {
 		log.Printf("prepare: mark job %d failed: %v", jobID, err)
 	}
+}
+
+// tailoredResume returns the PDF of the resume the user tailored for this
+// job, or nil if they haven't accepted any changes for it.
+func (s *Service) tailoredResume(ctx context.Context, j models.Job, r *models.Resume) []byte {
+	var rev models.ResumeReview
+	err := s.DB.WithContext(ctx).Where("user_id = ? AND job_id = ? AND status = ? AND resume_version = ?",
+		j.UserID, j.ID, models.ReviewReady, r.CreatedAt).First(&rev).Error
+	if err != nil {
+		return nil
+	}
+	sel := rev.Selection.Data()
+	if len(sel.AddSkills) == 0 && len(sel.BulletIDs) == 0 && !sel.UseSummary {
+		return nil
+	}
+	pdf, err := resume.PDF(resume.Tailor(r.Parsed.Data(), rev.Analysis.Data(), sel))
+	if err != nil {
+		log.Printf("tailored resume for job %d: %v", j.ID, err)
+		return nil
+	}
+	return pdf
 }

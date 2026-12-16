@@ -7,6 +7,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/handlers"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -16,6 +17,7 @@ type Deps struct {
 	Ingest         *ingest.Service
 	Auth           *auth.Service
 	Apply          *apply.Service
+	Resume         *resume.Service
 	SignupsEnabled bool
 }
 
@@ -47,17 +49,24 @@ func New(d Deps) *gin.Engine {
 	priv.POST("/auth/signout", authH.SignOut)
 	priv.GET("/auth/me", authH.Me)
 
-	profile := &handlers.ProfileHandler{DB: d.DB}
+	profile := &handlers.ProfileHandler{DB: d.DB, Resume: d.Resume}
 	priv.GET("/profile", profile.Get)
 	priv.PUT("/profile", profile.Update)
 	priv.PUT("/profile/resume", profile.UploadResume)
 	priv.GET("/profile/resume", profile.DownloadResume)
 	priv.DELETE("/profile/resume", profile.DeleteResume)
+	priv.POST("/profile/resume/read", profile.ReadResume)
 
 	jobs := &handlers.JobsHandler{DB: d.DB}
 	priv.GET("/jobs", jobs.List)
 	priv.GET("/jobs/:id", jobs.Get)
 	priv.PATCH("/jobs/:id", jobs.Update)
+
+	review := &handlers.ResumeReviewHandler{DB: d.DB, Resume: d.Resume}
+	priv.GET("/jobs/:id/resume-review", review.Get)
+	priv.POST("/jobs/:id/resume-review", review.Start)
+	priv.PUT("/jobs/:id/resume-review/selection", review.Select)
+	priv.GET("/jobs/:id/resume.pdf", review.PDF)
 
 	src := &handlers.SourcesHandler{DB: d.DB}
 	priv.GET("/search-queries", src.ListSearchQueries)

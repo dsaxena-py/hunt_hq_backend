@@ -20,6 +20,14 @@ const (
 	ApplyRouteManual = "manual" // needs the user (LinkedIn, Indeed, Workday, unknown sites)
 )
 
+// Work sites.
+const (
+	WorkSiteAny    = "any"
+	WorkSiteRemote = "remote"
+	WorkSiteHybrid = "hybrid"
+	WorkSiteOnsite = "onsite"
+)
+
 // Job is one opening, merged across every source that listed it.
 type Job struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
@@ -48,6 +56,7 @@ type Job struct {
 	State    string `json:"state,omitempty"`
 	Country  string `json:"country,omitempty"`
 	IsRemote bool   `json:"is_remote"`
+	WorkSite string `gorm:"index" json:"work_site,omitempty"` // remote, hybrid, onsite, or empty when unknown
 
 	SalaryMin    *float64 `json:"salary_min,omitempty"`
 	SalaryMax    *float64 `json:"salary_max,omitempty"`

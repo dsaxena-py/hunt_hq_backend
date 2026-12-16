@@ -26,8 +26,13 @@ Go API built with [Gin](https://gin-gonic.com) and [Gorm](https://gorm.io), back
 
 Every day at `FETCH_SCHEDULE` (default 8:45 in `FETCH_TIMEZONE`), Hunt HQ fetches new jobs from:
 
-- **JSearch**, which covers LinkedIn, Indeed, Glassdoor, Monster, ZipRecruiter and company career sites through Google for Jobs. Each saved search query runs once; each page (up to 10 jobs) costs one JSearch credit. Needs `JSEARCH_API_KEY`.
+- **JSearch**, which covers LinkedIn, Indeed, Glassdoor, Monster, ZipRecruiter and company career sites through Google for Jobs. Each saved search runs once; each page (up to 10 jobs) costs one JSearch credit. Needs `JSEARCH_API_KEY`.
 - **Workday** careers sites of companies you add, e.g. `https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite`.
+
+A saved search has a job role, an optional location, a work site (`any`, `remote`, `hybrid`, `onsite`), a yearly salary range, job types (`FULLTIME`, `CONTRACTOR`, `PARTTIME`, `INTERN`) and experience levels. JSearch only filters role, location, remote, job type and experience itself, so Hunt HQ filters the rest after fetching (counted as `filtered` on the fetch run):
+
+- **Work site**: worked out from each posting (`work_site` on the job): hybrid if the title, location or description says so, remote if JSearch flags it or the title/location says remote, otherwise on-site. Jobs it can't place are kept.
+- **Salary**: hourly, daily, weekly and monthly pay is converted to yearly; a job is kept if its range overlaps yours. Jobs that list no salary are kept unless `salary_required` is set.
 
 Jobs are merged when the same company, title and location show up again. Each job gets an `apply_route`:
 
@@ -51,11 +56,15 @@ All routes are under `/api/v1`. Everything except sign-up and sign-in needs a se
 | POST | `/auth/signout` | End this session |
 | GET | `/auth/me` | The signed-in user |
 | GET, PUT | `/profile` | Contact details, links, work authorization, preferences (PUT replaces all fields) |
-| PUT, GET, DELETE | `/profile/resume` | Upload (multipart `file`, PDF or DOCX up to 5 MB), download or remove the resume |
+| PUT, GET, DELETE | `/profile/resume` | Upload (multipart `file`, PDF or DOCX up to 5 MB), download or remove the resume. Uploading starts reading it with Claude (`parse_status`: `parsing`, `ready`, `failed`) |
+| POST | `/profile/resume/read` | Read the resume again (after a failure) |
 | GET | `/jobs?status=&route=&ats=&q=&limit=&offset=` | List jobs, newest first |
 | GET | `/jobs/:id` | One job, with description |
+| GET, POST | `/jobs/:id/resume-review` | The resume check for this job; POST starts (or reruns) it in the background |
+| PUT | `/jobs/:id/resume-review/selection` | `{"add_skills": [...], "bullet_ids": [...], "use_summary": bool}`: the changes you accept |
+| GET | `/jobs/:id/resume.pdf` | Your resume with the accepted changes, as a PDF |
 | PATCH | `/jobs/:id` | `{"status": "new" \| "ready" \| "applied" \| "skipped"}` |
-| GET, POST | `/search-queries` | Saved JSearch searches |
+| GET, POST | `/search-queries` | Saved JSearch searches (`role`, `location`, `work_site`, `salary_min`, `salary_max`, `salary_required`, `employment_types`, `job_requirements`, `date_posted`, `country`, `num_pages`) |
 | PATCH, DELETE | `/search-queries/:id` | |
 | GET, POST | `/workday-companies` | Workday sites to check |
 | PATCH, DELETE | `/workday-companies/:id` | |
@@ -71,7 +80,7 @@ Example (`TOKEN` is the `token` returned by sign-up or sign-in):
 ```bash
 curl -X POST localhost:8080/api/v1/search-queries \
   -H "Authorization: Bearer $TOKEN" \
-  -d '{"query": "growth engineer in new york", "date_posted": "3days", "num_pages": 1}'
+  -d '{"role": "growth engineer", "location": "New York, NY", "work_site": "hybrid", "salary_min": 140000, "date_posted": "3days"}'
 
 curl -X POST localhost:8080/api/v1/workday-companies \
   -H "Authorization: Bearer $TOKEN" \
@@ -80,13 +89,27 @@ curl -X POST localhost:8080/api/v1/workday-companies \
 curl -X POST localhost:8080/api/v1/fetch-runs -H "Authorization: Bearer $TOKEN"
 ```
 
+## Resume
+
+The resume is required when signing up (the frontend asks for it first). After upload, Claude reads it into structured data (contact details, skills, experience, education, projects) and fills empty profile fields from it; nothing you've already entered is overwritten.
+
+On each job page you can run a **resume check**. Claude compares the resume with the job description and returns:
+
+- a fit score and the skills that already match;
+- skills the job asks for that the resume doesn't show, each with the quote from the posting;
+- rewordings of existing bullets toward the job's language (same facts, never new ones) and a suggested summary.
+
+Nothing is added on its own: you tick the skills you really have and the rewrites you like. The tailored resume is built from those choices (no AI step), previewed live and downloadable as a PDF. Applications prepared for that job use it.
+
+Cost: roughly $0.05 to $0.10 to read a resume, and about the same per check, with Claude Opus 5.5 at medium effort.
+
 ## Applications
 
 For jobs routed `auto` (Greenhouse, Lever, Ashby), the backend prepares an application:
 
 1. Reads the form's questions. Greenhouse publishes them (`boards-api.greenhouse.io`); Lever and Ashby don't, so their standard fields are prepared and custom questions are found when submitting (`questions_complete: false`).
 2. Fills what the profile covers: name, email, phone, links, sponsorship, work authorization, relocation.
-3. Sends the resume, profile, job description and the remaining questions to Claude (`ANTHROPIC_API_KEY`), which writes a cover letter and drafts answers. It is told never to invent facts; anything it isn't sure of is flagged for review. Demographic/EEO questions are never answered for you.
+3. Sends the resume (the tailored one if you made one for this job), profile, job description and the remaining questions to Claude (`ANTHROPIC_API_KEY`), which writes a cover letter and drafts answers. It is told never to invent facts; anything it isn't sure of is flagged for review. Demographic/EEO questions are never answered for you.
 4. The application is `ready` if every required answer is filled, else `needs_review`. You approve ready ones (one tap for all of them).
 
 Nothing is submitted yet: `approved` applications wait for the submitter (next step). With `AUTO_PREPARE=true`, new auto-apply jobs are prepared right after the daily fetch, at most `PREPARE_MAX_PER_RUN` per run.
@@ -100,6 +123,9 @@ cmd/server/          entrypoint
 internal/config/     env-based configuration
 internal/database/   Postgres connection, pool settings, migrations
 internal/auth/       accounts: password hashing, sessions, sign-in rate limits
+internal/claude/     Claude API client (structured JSON output, resume blocks)
+internal/resume/     reading resumes, resume checks, tailoring, PDF output
+internal/docx/       text from DOCX files
 internal/ats/        recognizes Greenhouse, Lever, Ashby, Workday, ... from apply links
 internal/handlers/   HTTP handlers
 internal/ingest/     stores jobs, merges duplicates, picks apply links, runs fetches

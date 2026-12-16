@@ -82,4 +82,9 @@ type Resume struct {
 	ContentType string    `gorm:"not null" json:"content_type"`
 	Size        int       `gorm:"not null" json:"size"`
 	Data        []byte    `gorm:"type:bytea;not null" json:"-"`
+
+	// The resume as read by Claude, used to tailor it for each job.
+	ParseStatus string                        `json:"parse_status"` // parsing, ready, failed; empty without Claude
+	ParseError  string                        `json:"parse_error,omitempty"`
+	Parsed      datatypes.JSONType[ResumeDoc] `gorm:"type:jsonb;not null;default:'{}'" json:"parsed"`
 }

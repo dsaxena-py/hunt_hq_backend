@@ -13,5 +13,6 @@ func All() []any {
 		&Profile{},
 		&Resume{},
 		&Application{},
+		&ResumeReview{},
 	}
 }

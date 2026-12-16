@@ -24,5 +24,14 @@ func Migrate(db *gorm.DB) error {
 			return fmt.Errorf("auto-migrate: %w", err)
 		}
 	}
+	// Searches made before Role/Location/WorkSite existed: keep their text as the role.
+	for _, stmt := range []string{
+		"UPDATE search_queries SET role = query WHERE role = ''",
+		"UPDATE search_queries SET work_site = 'remote' WHERE remote_only AND work_site = 'any'",
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			return fmt.Errorf("migrate: %s: %w", stmt, err)
+		}
+	}
 	return nil
 }

@@ -1,4 +1,4 @@
-package apply
+package docx
 
 import (
 	"archive/zip"
@@ -6,11 +6,12 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 )
 
-// DocxText extracts the plain text of a .docx file.
-func DocxText(data []byte) (string, error) {
+// Text extracts the plain text of a .docx file.
+func Text(data []byte) (string, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return "", fmt.Errorf("docx: %w", err)
@@ -69,3 +70,5 @@ func docXMLText(r io.Reader) (string, error) {
 	}
 	return strings.TrimSpace(blankRe.ReplaceAllString(b.String(), "\n\n")), nil
 }
+
+var blankRe = regexp.MustCompile(`\n\s*\n+`)
