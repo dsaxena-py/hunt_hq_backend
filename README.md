@@ -38,3 +38,16 @@ internal/router/     Gin routes
 Set `DATABASE_URL`, or the individual `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSLMODE` vars.
 For hosted Postgres (Neon, Supabase, RDS, etc.) you'll usually want `sslmode=require`.
 See `.env.example` for all options.
+
+### Supabase
+
+Use the **pooler** connection string from *Project Settings → Database → Connection string*:
+
+```
+DATABASE_URL=postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres?sslmode=require
+DB_PREFER_SIMPLE_PROTOCOL=true
+```
+
+Port `6543` is transaction mode, which doesn't support prepared statements, so
+`DB_PREFER_SIMPLE_PROTOCOL=true` is required there. On session mode (port `5432`
+on the pooler host) it can be left `false`.

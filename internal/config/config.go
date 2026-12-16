@@ -28,6 +28,10 @@ type DBConfig struct {
 	MaxOpenConns    int
 	MaxIdleConns    int
 	ConnMaxLifetime time.Duration
+	// PreferSimpleProtocol disables prepared statements. Required when connecting
+	// through a transaction-mode pooler such as Supabase's Supavisor (port 6543)
+	// or PgBouncer, which can't keep prepared statements across transactions.
+	PreferSimpleProtocol bool
 }
 
 // DSN returns the Postgres connection string.
@@ -49,17 +53,18 @@ func Load() (*Config, error) {
 		Env:  getEnv("APP_ENV", "development"),
 		Port: getEnv("PORT", "8080"),
 		DB: DBConfig{
-			URL:             os.Getenv("DATABASE_URL"),
-			Host:            getEnv("DB_HOST", "localhost"),
-			Port:            getEnv("DB_PORT", "5432"),
-			User:            getEnv("DB_USER", "postgres"),
-			Password:        getEnv("DB_PASSWORD", "postgres"),
-			Name:            getEnv("DB_NAME", "hunt_hq"),
-			SSLMode:         getEnv("DB_SSLMODE", "disable"),
-			TimeZone:        getEnv("DB_TIMEZONE", "UTC"),
-			MaxOpenConns:    getEnvInt("DB_MAX_OPEN_CONNS", 25),
-			MaxIdleConns:    getEnvInt("DB_MAX_IDLE_CONNS", 5),
-			ConnMaxLifetime: getEnvDuration("DB_CONN_MAX_LIFETIME", 30*time.Minute),
+			URL:                  os.Getenv("DATABASE_URL"),
+			Host:                 getEnv("DB_HOST", "localhost"),
+			Port:                 getEnv("DB_PORT", "5432"),
+			User:                 getEnv("DB_USER", "postgres"),
+			Password:             getEnv("DB_PASSWORD", "postgres"),
+			Name:                 getEnv("DB_NAME", "hunt_hq"),
+			SSLMode:              getEnv("DB_SSLMODE", "disable"),
+			TimeZone:             getEnv("DB_TIMEZONE", "UTC"),
+			MaxOpenConns:         getEnvInt("DB_MAX_OPEN_CONNS", 25),
+			MaxIdleConns:         getEnvInt("DB_MAX_IDLE_CONNS", 5),
+			ConnMaxLifetime:      getEnvDuration("DB_CONN_MAX_LIFETIME", 30*time.Minute),
+			PreferSimpleProtocol: getEnvBool("DB_PREFER_SIMPLE_PROTOCOL", false),
 		},
 	}
 	return cfg, nil
@@ -81,6 +86,13 @@ func getEnvInt(key string, fallback int) int {
 
 func getEnvDuration(key string, fallback time.Duration) time.Duration {
 	if v, err := time.ParseDuration(os.Getenv(key)); err == nil {
+		return v
+	}
+	return fallback
+}
+
+func getEnvBool(key string, fallback bool) bool {
+	if v, err := strconv.ParseBool(os.Getenv(key)); err == nil {
 		return v
 	}
 	return fallback
