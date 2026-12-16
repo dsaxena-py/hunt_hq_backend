@@ -27,6 +27,9 @@ type Service struct {
 	JSearch           *jsearch.Client
 	Workday           *workday.Client
 	WorkdayMaxAgeDays int
+	// AfterScheduledFetch runs after each user's daily fetch (used to
+	// prepare applications for the new jobs).
+	AfterScheduledFetch func(ctx context.Context, userID uint)
 
 	mu      sync.Mutex
 	running map[uint]bool // users with a fetch in progress
@@ -153,6 +156,9 @@ func (s *Service) RunScheduled(ctx context.Context) {
 			continue
 		}
 		s.execute(ctx, run)
+		if s.AfterScheduledFetch != nil {
+			s.AfterScheduledFetch(ctx, id)
+		}
 	}
 }
 

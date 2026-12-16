@@ -1,0 +1,324 @@
+package apply
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dsaxena-py/hunt_hq_backend/internal/ats"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// ErrBusy means applications are already being prepared for this user.
+var ErrBusy = errors.New("applications are already being prepared")
+
+// Service prepares applications: reads each form's questions, fills what the
+// profile covers, and has Claude write the rest. Nothing is ever submitted
+// here; the user approves each application first.
+type Service struct {
+	DB                *gorm.DB
+	HTTP              *http.Client
+	GreenhouseBaseURL string
+	Writer            Writer // nil: no cover letters or AI answers
+	MaxPerRun         int    // limit per batch (cost control)
+
+	mu      sync.Mutex
+	running map[uint]bool
+}
+
+func (s *Service) httpClient() *http.Client {
+	if s.HTTP != nil {
+		return s.HTTP
+	}
+	return &http.Client{Timeout: 30 * time.Second}
+}
+
+// Running reports whether a batch is in progress for the user.
+func (s *Service) Running(userID uint) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running[userID]
+}
+
+func (s *Service) lock(userID uint) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running == nil {
+		s.running = map[uint]bool{}
+	}
+	if s.running[userID] {
+		return false
+	}
+	s.running[userID] = true
+	return true
+}
+
+func (s *Service) unlock(userID uint) {
+	s.mu.Lock()
+	delete(s.running, userID)
+	s.mu.Unlock()
+}
+
+// Candidates returns auto-route jobs the user hasn't prepared, skipped or
+// applied to, newest first. Empty jobIDs means every such job.
+func (s *Service) Candidates(ctx context.Context, userID uint, jobIDs []uint) ([]models.Job, error) {
+	q := s.DB.WithContext(ctx).
+		Where("user_id = ? AND apply_route = ? AND status IN ?", userID, "auto", []string{"new", "ready"}).
+		Where("NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = jobs.id AND a.user_id = jobs.user_id AND a.status NOT IN ?)", []string{models.AppFailed})
+	if len(jobIDs) > 0 {
+		q = q.Where("id IN ?", jobIDs)
+	}
+	limit := s.MaxPerRun
+	if limit <= 0 {
+		limit = 25
+	}
+	var jobs []models.Job
+	err := q.Order("posted_at DESC NULLS LAST, id DESC").Limit(limit).Find(&jobs).Error
+	return jobs, err
+}
+
+// Start prepares the given jobs (or every candidate) in the background and
+// returns how many were queued.
+func (s *Service) Start(userID uint, jobIDs []uint) (int, error) {
+	jobs, err := s.Candidates(context.Background(), userID, jobIDs)
+	if err != nil {
+		return 0, err
+	}
+	if len(jobs) == 0 {
+		return 0, nil
+	}
+	if !s.lock(userID) {
+		return 0, ErrBusy
+	}
+	// Mark them as preparing now so the list shows them straight away.
+	for _, j := range jobs {
+		s.placeholder(context.Background(), userID, j)
+	}
+	go func() {
+		defer s.unlock(userID)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		s.prepareAll(ctx, userID, jobs)
+	}()
+	return len(jobs), nil
+}
+
+// PrepareNew is run after the daily fetch: it prepares new auto-route jobs.
+func (s *Service) PrepareNew(ctx context.Context, userID uint) {
+	jobs, err := s.Candidates(ctx, userID, nil)
+	if err != nil {
+		log.Printf("prepare for user %d: %v", userID, err)
+		return
+	}
+	if len(jobs) == 0 || !s.lock(userID) {
+		return
+	}
+	defer s.unlock(userID)
+	for _, j := range jobs {
+		s.placeholder(ctx, userID, j)
+	}
+	s.prepareAll(ctx, userID, jobs)
+}
+
+func (s *Service) placeholder(ctx context.Context, userID uint, j models.Job) {
+	app := models.Application{UserID: userID, JobID: j.ID, Status: models.AppPreparing, ATS: j.ApplyATS, ApplyLink: j.ApplyLink}
+	err := s.DB.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_id"}, {Name: "job_id"}},
+		DoUpdates: clause.Assignments(map[string]any{"status": models.AppPreparing, "error": "", "updated_at": time.Now()}),
+	}).Create(&app).Error
+	if err != nil {
+		log.Printf("prepare: placeholder for job %d: %v", j.ID, err)
+	}
+}
+
+func (s *Service) prepareAll(ctx context.Context, userID uint, jobs []models.Job) {
+	applicant, resume, err := s.loadApplicant(ctx, userID)
+	if err != nil {
+		for _, j := range jobs {
+			s.fail(ctx, userID, j.ID, err)
+		}
+		return
+	}
+	for _, j := range jobs {
+		if ctx.Err() != nil {
+			s.fail(ctx, userID, j.ID, ctx.Err())
+			continue
+		}
+		app, err := s.prepare(ctx, applicant, resume, j)
+		if err != nil {
+			log.Printf("prepare job %d for user %d: %v", j.ID, userID, err)
+			s.fail(ctx, userID, j.ID, err)
+			continue
+		}
+		if err := s.save(ctx, app); err != nil {
+			log.Printf("prepare: save job %d: %v", j.ID, err)
+			s.fail(ctx, userID, j.ID, err)
+		}
+	}
+}
+
+func (s *Service) loadApplicant(ctx context.Context, userID uint) (Applicant, *models.Resume, error) {
+	var u models.User
+	if err := s.DB.WithContext(ctx).First(&u, userID).Error; err != nil {
+		return Applicant{}, nil, err
+	}
+	var p models.Profile
+	if err := s.DB.WithContext(ctx).Where("user_id = ?", userID).Limit(1).Find(&p).Error; err != nil {
+		return Applicant{}, nil, err
+	}
+	if strings.TrimSpace(p.FirstName) == "" || strings.TrimSpace(p.LastName) == "" {
+		return Applicant{}, nil, errors.New("add your first and last name to your profile first")
+	}
+	var r models.Resume
+	err := s.DB.WithContext(ctx).Where("user_id = ?", userID).First(&r).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Applicant{}, nil, errors.New("upload your resume on the profile page first")
+	}
+	if err != nil {
+		return Applicant{}, nil, err
+	}
+	return Applicant{Email: u.Email, Profile: p, HasResume: true}, &r, nil
+}
+
+func (s *Service) prepare(ctx context.Context, a Applicant, resume *models.Resume, j models.Job) (*models.Application, error) {
+	app := &models.Application{
+		UserID: j.UserID, JobID: j.ID, ATS: j.ApplyATS, ApplyLink: j.ApplyLink,
+	}
+	jobDesc := j.Description
+	switch j.ApplyATS {
+	case ats.Greenhouse:
+		slug, id, ok := GreenhouseRef(j.ApplyLink)
+		if !ok {
+			return nil, fmt.Errorf("can't read the Greenhouse job id from %s", j.ApplyLink)
+		}
+		form, err := FetchGreenhouse(ctx, s.httpClient(), s.GreenhouseBaseURL, slug, id)
+		if err != nil {
+			return nil, err
+		}
+		app.Answers = form.Answers
+		app.QuestionsComplete = true
+		if jobDesc == "" {
+			jobDesc = form.Description
+		}
+	case ats.Lever, ats.Ashby:
+		app.Answers = StandardForm(j.ApplyATS)
+	default:
+		return nil, fmt.Errorf("%s applications can't be prepared automatically", j.ApplyATS)
+	}
+
+	FillFromProfile(app.Answers, a)
+
+	// Everything still empty and not sensitive goes to Claude.
+	var open []models.Answer
+	for _, q := range app.Answers {
+		if q.Value == "" && !q.Sensitive && q.Type != models.FieldFile {
+			open = append(open, q)
+		}
+	}
+	if s.Writer != nil {
+		in := WriteInput{Applicant: a, JobTitle: j.Title, Company: j.Company, JobText: jobDesc, Questions: open}
+		if strings.HasSuffix(strings.ToLower(resume.FileName), ".docx") {
+			text, err := DocxText(resume.Data)
+			if err != nil {
+				return nil, err
+			}
+			in.ResumeText = text
+		} else if bytes.HasPrefix(resume.Data, []byte("%PDF")) {
+			in.ResumePDF = resume.Data
+		}
+		out, err := s.Writer.Write(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		app.CoverLetter = strings.TrimSpace(out.CoverLetter)
+		applyWritten(app.Answers, out.Answers)
+	}
+
+	for i := range app.Answers {
+		q := &app.Answers[i]
+		if IsCoverLetter(*q) && q.Value == "" && app.CoverLetter != "" {
+			q.Value = "(cover letter below)"
+			q.Source = models.AnswerAI
+		}
+		switch {
+		case q.Sensitive && q.Required && q.Value == "":
+			q.NeedsReview = true
+			q.Note = "Personal question; only you can answer it."
+		case q.Required && q.Value == "" && q.Note == "":
+			q.NeedsReview = true
+			if s.Writer == nil {
+				q.Note = "Needs an answer (set ANTHROPIC_API_KEY to have Claude draft these)."
+			} else {
+				q.Note = "Needs an answer."
+			}
+		}
+	}
+	now := time.Now()
+	app.PreparedAt = &now
+	app.Status = Status(app.Answers)
+	return app, nil
+}
+
+// applyWritten copies Claude's answers onto the open questions. Answers that
+// don't fit the question (unknown id, invalid option) are dropped.
+func applyWritten(answers []models.Answer, written []WrittenAnswer) {
+	byID := map[string]WrittenAnswer{}
+	for _, w := range written {
+		byID[w.ID] = w
+	}
+	for i := range answers {
+		q := &answers[i]
+		w, ok := byID[q.ID]
+		if !ok || q.Value != "" || q.Sensitive || q.Type == models.FieldFile {
+			continue
+		}
+		v := strings.TrimSpace(w.Value)
+		if v != "" && !ValidOption(*q, v) {
+			v = ""
+			w.Confident = false
+			if w.Note == "" {
+				w.Note = "Pick one of the options."
+			}
+		}
+		q.Value = v
+		if v != "" {
+			q.Source = models.AnswerAI
+		}
+		if !w.Confident || v == "" {
+			q.NeedsReview = q.Required || v != ""
+			q.Note = strings.TrimSpace(w.Note)
+			if q.Note == "" && q.NeedsReview {
+				q.Note = "Check this answer."
+			}
+		}
+	}
+}
+
+func (s *Service) save(ctx context.Context, app *models.Application) error {
+	return s.DB.WithContext(ctx).
+		Where("user_id = ? AND job_id = ?", app.UserID, app.JobID).
+		Assign(map[string]any{
+			"status": app.Status, "ats": app.ATS, "apply_link": app.ApplyLink,
+			"answers": app.Answers, "cover_letter": app.CoverLetter,
+			"questions_complete": app.QuestionsComplete, "error": "",
+			"prepared_at": app.PreparedAt, "approved_at": nil,
+		}).
+		FirstOrCreate(&models.Application{}).Error
+}
+
+func (s *Service) fail(ctx context.Context, userID, jobID uint, cause error) {
+	err := s.DB.WithContext(context.WithoutCancel(ctx)).Model(&models.Application{}).
+		Where("user_id = ? AND job_id = ?", userID, jobID).
+		Updates(map[string]any{"status": models.AppFailed, "error": cause.Error()}).Error
+	if err != nil {
+		log.Printf("prepare: mark job %d failed: %v", jobID, err)
+	}
+}

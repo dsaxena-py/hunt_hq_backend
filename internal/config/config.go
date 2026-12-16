@@ -29,6 +29,14 @@ type Config struct {
 	FetchSchedule     string
 	FetchTimezone     string
 	WorkdayMaxAgeDays int
+
+	// Preparing applications. Without AnthropicAPIKey, forms are still filled
+	// from the profile but there are no cover letters or drafted answers.
+	AnthropicAPIKey   string
+	ClaudeModel       string
+	GreenhouseBaseURL string // override for testing
+	PrepareMaxPerRun  int    // applications prepared per batch (cost control)
+	AutoPrepare       bool   // prepare new auto-apply jobs after the daily fetch
 }
 
 type DBConfig struct {
@@ -84,6 +92,11 @@ func Load() (*Config, error) {
 		FetchSchedule:     getEnvAllowEmpty("FETCH_SCHEDULE", "45 8 * * *"),
 		FetchTimezone:     getEnv("FETCH_TIMEZONE", "UTC"),
 		WorkdayMaxAgeDays: getEnvInt("WORKDAY_MAX_AGE_DAYS", 7),
+		AnthropicAPIKey:   os.Getenv("ANTHROPIC_API_KEY"),
+		ClaudeModel:       getEnv("CLAUDE_MODEL", "claude-opus-5-5"),
+		GreenhouseBaseURL: os.Getenv("GREENHOUSE_BASE_URL"),
+		PrepareMaxPerRun:  getEnvInt("PREPARE_MAX_PER_RUN", 25),
+		AutoPrepare:       getEnvBool("AUTO_PREPARE", true),
 		DB: DBConfig{
 			URL:                  os.Getenv("DATABASE_URL"),
 			Host:                 getEnv("DB_HOST", "localhost"),

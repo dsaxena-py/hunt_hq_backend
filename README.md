@@ -61,6 +61,10 @@ All routes are under `/api/v1`. Everything except sign-up and sign-in needs a se
 | PATCH, DELETE | `/workday-companies/:id` | |
 | POST | `/fetch-runs` | Fetch now (runs in the background) |
 | GET | `/fetch-runs`, `/fetch-runs/:id` | Fetch history and errors |
+| GET | `/applications?status=` | Prepared applications, counts per status |
+| POST | `/applications/prepare` | Prepare applications (`{"job_ids": [...]}`, or empty for every waiting auto-apply job) |
+| GET, PATCH, DELETE | `/applications/:id` | View, edit answers and cover letter, discard |
+| POST | `/applications/approve` | Approve ready applications (`{"ids": [...]}` or `{"all_ready": true}`) |
 
 Example (`TOKEN` is the `token` returned by sign-up or sign-in):
 
@@ -75,6 +79,19 @@ curl -X POST localhost:8080/api/v1/workday-companies \
 
 curl -X POST localhost:8080/api/v1/fetch-runs -H "Authorization: Bearer $TOKEN"
 ```
+
+## Applications
+
+For jobs routed `auto` (Greenhouse, Lever, Ashby), the backend prepares an application:
+
+1. Reads the form's questions. Greenhouse publishes them (`boards-api.greenhouse.io`); Lever and Ashby don't, so their standard fields are prepared and custom questions are found when submitting (`questions_complete: false`).
+2. Fills what the profile covers: name, email, phone, links, sponsorship, work authorization, relocation.
+3. Sends the resume, profile, job description and the remaining questions to Claude (`ANTHROPIC_API_KEY`), which writes a cover letter and drafts answers. It is told never to invent facts; anything it isn't sure of is flagged for review. Demographic/EEO questions are never answered for you.
+4. The application is `ready` if every required answer is filled, else `needs_review`. You approve ready ones (one tap for all of them).
+
+Nothing is submitted yet: `approved` applications wait for the submitter (next step). With `AUTO_PREPARE=true`, new auto-apply jobs are prepared right after the daily fetch, at most `PREPARE_MAX_PER_RUN` per run.
+
+Cost: roughly $0.05 to $0.10 per application with Claude Opus 5.5 at medium effort; the resume and profile are cached across a batch.
 
 ## Layout
 

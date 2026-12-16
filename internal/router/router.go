@@ -1,6 +1,7 @@
 package router
 
 import (
+	"github.com/dsaxena-py/hunt_hq_backend/internal/apply"
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
@@ -14,6 +15,7 @@ type Deps struct {
 	DB             *gorm.DB
 	Ingest         *ingest.Service
 	Auth           *auth.Service
+	Apply          *apply.Service
 	SignupsEnabled bool
 }
 
@@ -71,6 +73,14 @@ func New(d Deps) *gin.Engine {
 	priv.POST("/fetch-runs", fetch.Start)
 	priv.GET("/fetch-runs", fetch.List)
 	priv.GET("/fetch-runs/:id", fetch.Get)
+
+	apps := &handlers.ApplicationHandler{DB: d.DB, Apply: d.Apply}
+	priv.GET("/applications", apps.List)
+	priv.POST("/applications/prepare", apps.Prepare)
+	priv.POST("/applications/approve", apps.Approve)
+	priv.GET("/applications/:id", apps.Get)
+	priv.PATCH("/applications/:id", apps.Update)
+	priv.DELETE("/applications/:id", apps.Delete)
 
 	return r
 }

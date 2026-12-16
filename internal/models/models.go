@@ -12,5 +12,6 @@ func All() []any {
 		&Session{},
 		&Profile{},
 		&Resume{},
+		&Application{},
 	}
 }

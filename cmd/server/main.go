@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/apply"
 	"log"
 	"net/http"
 	"os"
@@ -56,6 +57,20 @@ func main() {
 	if os.Getenv("API_TOKEN") != "" {
 		log.Println("note: API_TOKEN is no longer used; the API now uses account sign-in")
 	}
+	prep := &apply.Service{
+		DB:                db,
+		GreenhouseBaseURL: cfg.GreenhouseBaseURL,
+		MaxPerRun:         cfg.PrepareMaxPerRun,
+	}
+	if cfg.AnthropicAPIKey != "" {
+		prep.Writer = apply.NewClaudeWriter(cfg.AnthropicAPIKey, cfg.ClaudeModel)
+	} else {
+		log.Println("note: ANTHROPIC_API_KEY is not set; applications get profile answers only (no cover letters)")
+	}
+	if cfg.AutoPrepare {
+		svc.AfterScheduledFetch = prep.PrepareNew
+	}
+
 	authSvc := &auth.Service{DB: db}
 	go func() {
 		// Clean up expired sessions once a day.
@@ -76,7 +91,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router.New(router.Deps{DB: db, Ingest: svc, Auth: authSvc, SignupsEnabled: cfg.SignupsEnabled}),
+		Handler:           router.New(router.Deps{DB: db, Ingest: svc, Auth: authSvc, Apply: prep, SignupsEnabled: cfg.SignupsEnabled}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -1,0 +1,25 @@
+{
+  "id": 4012345,
+  "title": "Growth Engineer",
+  "absolute_url": "https://boards.greenhouse.io/fizz/jobs/4012345",
+  "content": "&lt;p&gt;We are hiring a &lt;strong&gt;Growth Engineer&lt;/strong&gt;.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Ship experiments&lt;/li&gt;&lt;li&gt;Own the funnel&lt;/li&gt;&lt;/ul&gt;",
+  "questions": [
+    {"label": "First Name", "required": true, "description": null, "fields": [{"name": "first_name", "type": "input_text", "values": []}]},
+    {"label": "Last Name", "required": true, "description": null, "fields": [{"name": "last_name", "type": "input_text", "values": []}]},
+    {"label": "Email", "required": true, "description": null, "fields": [{"name": "email", "type": "input_text", "values": []}]},
+    {"label": "Phone", "required": false, "description": null, "fields": [{"name": "phone", "type": "input_text", "values": []}]},
+    {"label": "Resume/CV", "required": true, "description": null, "fields": [{"name": "resume", "type": "input_file", "values": []}, {"name": "resume_text", "type": "textarea", "values": []}]},
+    {"label": "Cover Letter", "required": false, "description": null, "fields": [{"name": "cover_letter", "type": "input_file", "values": []}, {"name": "cover_letter_text", "type": "textarea", "values": []}]},
+    {"label": "LinkedIn Profile", "required": false, "description": null, "fields": [{"name": "question_1001", "type": "input_text", "values": []}]},
+    {"label": "Will you now or in the future require visa sponsorship?", "required": true, "description": null, "fields": [{"name": "question_1002", "type": "multi_value_single_select", "values": [{"label": "Yes", "value": 1}, {"label": "No", "value": 0}]}]},
+    {"label": "Why do you want to work at Fizz?", "required": true, "description": null, "fields": [{"name": "question_1003", "type": "textarea", "values": []}]},
+    {"label": "How did you hear about this job?", "required": false, "description": null, "fields": [{"name": "question_1004", "type": "multi_value_single_select", "values": [{"label": "LinkedIn", "value": 1}, {"label": "Friend", "value": 2}, {"label": "Other", "value": 3}]}]}
+  ],
+  "location_questions": [],
+  "compliance": [
+    {"type": "eeoc", "questions": [
+      {"label": "Gender", "required": false, "description": null, "fields": [{"name": "gender", "type": "multi_value_single_select", "values": [{"label": "Male", "value": 1}, {"label": "Female", "value": 2}, {"label": "Decline To Self Identify", "value": 3}]}]}
+    ]}
+  ],
+  "demographic_questions": null
+}
