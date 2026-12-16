@@ -1,7 +1,6 @@
 package apply
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ats"
-	"github.com/dsaxena-py/hunt_hq_backend/internal/docx"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"gorm.io/gorm"
@@ -163,6 +161,11 @@ func (s *Service) prepareAll(ctx context.Context, userID uint, jobs []models.Job
 		if err := s.save(ctx, app); err != nil {
 			log.Printf("prepare: save job %d: %v", j.ID, err)
 			s.fail(ctx, userID, j.ID, err)
+			continue
+		}
+		// The user already asked to auto apply to this job.
+		if err := s.approveIfReady(ctx, userID, j.ID, models.AppReady); err != nil {
+			log.Printf("prepare: approve job %d: %v", j.ID, err)
 		}
 	}
 }
@@ -234,17 +237,9 @@ func (s *Service) prepare(ctx context.Context, a Applicant, resume *models.Resum
 		}
 	}
 	if s.Writer != nil {
-		in := WriteInput{Applicant: a, JobTitle: j.Title, Company: j.Company, JobText: jobDesc, Questions: open}
-		if tailored != nil {
-			in.ResumePDF = tailored
-		} else if strings.HasSuffix(strings.ToLower(resume.FileName), ".docx") {
-			text, err := docx.Text(resume.Data)
-			if err != nil {
-				return nil, err
-			}
-			in.ResumeText = text
-		} else if bytes.HasPrefix(resume.Data, []byte("%PDF")) {
-			in.ResumePDF = resume.Data
+		in, err := s.writeInput(ctx, a, resume, j, jobDesc, open)
+		if err != nil {
+			return nil, err
 		}
 		out, err := s.Writer.Write(ctx, in)
 		if err != nil {
@@ -263,7 +258,7 @@ func (s *Service) prepare(ctx context.Context, a Applicant, resume *models.Resum
 		switch {
 		case q.Sensitive && q.Required && q.Value == "":
 			q.NeedsReview = true
-			q.Note = "Personal question; only you can answer it."
+			q.Note = "Personal question; add your answer under Self-identification in your profile."
 		case q.Required && q.Value == "" && q.Note == "":
 			q.NeedsReview = true
 			if s.Writer == nil {

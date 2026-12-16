@@ -171,3 +171,41 @@ var typographic = strings.NewReplacer(
 	"→", "->", "←", "<-", "≤", "<=", "≥", ">=", " ", " ", "​", "",
 	"●", "•", "▪", "•", "•", "•",
 ).Replace
+
+// LetterPDF renders a cover letter for forms that only take a file.
+func LetterPDF(name, contact, text string) ([]byte, error) {
+	pdf := fpdf.New("P", "pt", "Letter", "")
+	const margin = 64.0
+	pdf.SetMargins(margin, 60, margin)
+	pdf.SetAutoPageBreak(true, 60)
+	pdf.SetTitle(name+" - Cover letter", true)
+	pdf.AddPage()
+	tr := pdf.UnicodeTranslatorFromDescriptor("")
+	t := func(s string) string { return tr(typographic(s)) }
+	width, _ := pdf.GetPageSize()
+	inner := width - 2*margin
+
+	pdf.SetTextColor(31, 28, 25)
+	pdf.SetFont("Helvetica", "B", 14)
+	pdf.CellFormat(inner, 18, t(name), "", 1, "L", false, 0, "")
+	if contact != "" {
+		pdf.SetTextColor(110, 102, 94)
+		pdf.SetFont("Helvetica", "", 9.5)
+		pdf.MultiCell(inner, 12, t(contact), "", "L", false)
+	}
+	pdf.Ln(18)
+	pdf.SetTextColor(31, 28, 25)
+	pdf.SetFont("Helvetica", "", 11)
+	for _, para := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if strings.TrimSpace(para) == "" {
+			pdf.Ln(8)
+			continue
+		}
+		pdf.MultiCell(inner, 15, t(para), "", "L", false)
+	}
+	var buf bytes.Buffer
+	if err := pdf.Output(&buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}

@@ -1,19 +1,30 @@
 package router
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/handlers"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/gin-gonic/gin"
 )
 
 // requireUser rejects requests without a valid session token and stores the
 // signed-in user on the request.
 func requireUser(svc *auth.Service) gin.HandlerFunc {
+	return requireToken(svc.Authenticate)
+}
+
+// requireExtension is requireUser for the browser extension's token.
+func requireExtension(svc *auth.Service) gin.HandlerFunc {
+	return requireToken(svc.AuthenticateExtension)
+}
+
+func requireToken(authenticate func(context.Context, string) (*models.User, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, err := svc.Authenticate(c.Request.Context(), handlers.BearerToken(c))
+		user, err := authenticate(c.Request.Context(), handlers.BearerToken(c))
 		if errors.Is(err, auth.ErrInvalidSession) {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "sign in required"})
 			return

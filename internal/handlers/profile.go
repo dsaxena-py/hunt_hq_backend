@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dsaxena-py/hunt_hq_backend/internal/apply"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/gin-gonic/gin"
@@ -31,6 +32,8 @@ type profileResponse struct {
 	Profile   *models.Profile `json:"profile"`
 	Resume    *models.Resume  `json:"resume"`
 	AIEnabled bool            `json:"ai_enabled"` // resumes are read and can be tailored
+	// Completion is what auto apply still needs from the profile.
+	Completion apply.Completion `json:"completion"`
 }
 
 func (h *ProfileHandler) Get(c *gin.Context) {
@@ -50,6 +53,7 @@ func (h *ProfileHandler) Get(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
+	resp.Completion = apply.ProfileCompletion(profile, resp.Resume != nil)
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -57,10 +61,23 @@ func (h *ProfileHandler) Get(c *gin.Context) {
 type profileRequest struct {
 	FirstName         string   `json:"first_name"`
 	LastName          string   `json:"last_name"`
+	PreferredName     string   `json:"preferred_name"`
+	Pronouns          string   `json:"pronouns"`
 	Phone             string   `json:"phone"`
+	AddressLine1      string   `json:"address_line1"`
+	AddressLine2      string   `json:"address_line2"`
 	City              string   `json:"city"`
 	State             string   `json:"state"`
+	PostalCode        string   `json:"postal_code"`
 	Country           string   `json:"country"`
+	DateOfBirth       string   `json:"date_of_birth"`
+	Citizenship       string   `json:"citizenship"`
+	EducationLevel    string   `json:"education_level"`
+	StartAvailability string   `json:"start_availability"`
+	Gender            string   `json:"gender"`
+	Ethnicity         string   `json:"ethnicity"`
+	Veteran           string   `json:"veteran"`
+	Disability        string   `json:"disability"`
 	LinkedInURL       string   `json:"linkedin_url"`
 	GitHubURL         string   `json:"github_url"`
 	PortfolioURL      string   `json:"portfolio_url"`
@@ -82,7 +99,23 @@ var (
 		models.WorkAuthVisa: true, models.WorkAuthStudent: true, models.WorkAuthNeedsPermit: true}
 	validRemote = map[string]bool{"": true, models.RemoteAny: true, models.RemoteOnly: true,
 		models.RemoteHybrid: true, models.RemoteOnsite: true}
+	validEducation = set("", models.EduHighSchool, models.EduAssociate, models.EduBachelor, models.EduMaster,
+		models.EduDoctorate, models.EduOther)
+	validStart     = set("", models.StartNow, models.Start2Weeks, models.Start1Month, models.Start2Months, models.Start3Months)
+	validGender    = set("", models.SelfIDDecline, models.GenderMale, models.GenderFemale, models.GenderNonBinary)
+	validEthnicity = set("", models.SelfIDDecline, models.EthnicityHispanic, models.EthnicityWhite, models.EthnicityBlack,
+		models.EthnicityAsian, models.EthnicityNative, models.EthnicityPacific, models.EthnicityTwoOrMore)
+	validVeteran    = set("", models.SelfIDDecline, models.VeteranNo, models.VeteranYes)
+	validDisability = set("", models.SelfIDDecline, models.DisabilityNo, models.DisabilityYes)
 )
+
+func set(values ...string) map[string]bool {
+	m := map[string]bool{}
+	for _, v := range values {
+		m[v] = true
+	}
+	return m
+}
 
 func (r *profileRequest) validate() string {
 	trim := func(ps ...*string) {
@@ -91,12 +124,35 @@ func (r *profileRequest) validate() string {
 		}
 	}
 	trim(&r.FirstName, &r.LastName, &r.Phone, &r.City, &r.State, &r.Country, &r.LinkedInURL, &r.GitHubURL,
-		&r.PortfolioURL, &r.CurrentTitle, &r.CurrentCompany, &r.WorkAuthorization, &r.RemotePreference, &r.SalaryCurrency)
+		&r.PortfolioURL, &r.CurrentTitle, &r.CurrentCompany, &r.WorkAuthorization, &r.RemotePreference, &r.SalaryCurrency,
+		&r.PreferredName, &r.Pronouns, &r.AddressLine1, &r.AddressLine2, &r.PostalCode, &r.DateOfBirth, &r.Citizenship,
+		&r.EducationLevel, &r.StartAvailability, &r.Gender, &r.Ethnicity, &r.Veteran, &r.Disability)
 
 	for name, v := range map[string]string{"first name": r.FirstName, "last name": r.LastName, "phone": r.Phone,
-		"city": r.City, "state": r.State, "country": r.Country, "current title": r.CurrentTitle, "current company": r.CurrentCompany} {
+		"city": r.City, "state": r.State, "country": r.Country, "current title": r.CurrentTitle, "current company": r.CurrentCompany,
+		"preferred name": r.PreferredName, "pronouns": r.Pronouns, "street address": r.AddressLine1,
+		"address line 2": r.AddressLine2, "postal code": r.PostalCode, "citizenship": r.Citizenship} {
 		if len(v) > 200 {
 			return name + " is too long"
+		}
+	}
+	if r.DateOfBirth != "" {
+		dob, err := time.Parse("2006-01-02", r.DateOfBirth)
+		if err != nil {
+			return "date of birth must be a date like 1990-04-21"
+		}
+		age := time.Since(dob).Hours() / 24 / 365.25
+		if age < 14 || age > 100 {
+			return "date of birth must give an age between 14 and 100"
+		}
+	}
+	for name, ok := range map[string]bool{
+		"highest education": validEducation[r.EducationLevel], "start availability": validStart[r.StartAvailability],
+		"gender": validGender[r.Gender], "race / ethnicity": validEthnicity[r.Ethnicity],
+		"veteran status": validVeteran[r.Veteran], "disability status": validDisability[r.Disability],
+	} {
+		if !ok {
+			return "invalid " + name
 		}
 	}
 	for name, p := range map[string]*string{"LinkedIn URL": &r.LinkedInURL, "GitHub URL": &r.GitHubURL, "portfolio URL": &r.PortfolioURL} {
@@ -170,10 +226,23 @@ func (h *ProfileHandler) Update(c *gin.Context) {
 		UserID:            uid(c),
 		FirstName:         req.FirstName,
 		LastName:          req.LastName,
+		PreferredName:     req.PreferredName,
+		Pronouns:          req.Pronouns,
 		Phone:             req.Phone,
+		AddressLine1:      req.AddressLine1,
+		AddressLine2:      req.AddressLine2,
 		City:              req.City,
 		State:             req.State,
+		PostalCode:        req.PostalCode,
 		Country:           req.Country,
+		DateOfBirth:       req.DateOfBirth,
+		Citizenship:       req.Citizenship,
+		EducationLevel:    req.EducationLevel,
+		StartAvailability: req.StartAvailability,
+		Gender:            req.Gender,
+		Ethnicity:         req.Ethnicity,
+		Veteran:           req.Veteran,
+		Disability:        req.Disability,
 		LinkedInURL:       req.LinkedInURL,
 		GitHubURL:         req.GitHubURL,
 		PortfolioURL:      req.PortfolioURL,

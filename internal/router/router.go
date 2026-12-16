@@ -91,5 +91,22 @@ func New(d Deps) *gin.Engine {
 	priv.PATCH("/applications/:id", apps.Update)
 	priv.DELETE("/applications/:id", apps.Delete)
 
+	ext := &handlers.ExtensionHandler{DB: d.DB, Auth: d.Auth, Apply: d.Apply}
+	priv.GET("/extension", ext.Status)
+	priv.POST("/extension/token", ext.Connect)
+	priv.DELETE("/extension/token", ext.Disconnect)
+	priv.GET("/jobs/:id/auto-apply", ext.JobOptions)
+	priv.POST("/jobs/:id/auto-apply", ext.AutoApply)
+
+	// The browser extension, with its own token.
+	extAPI := api.Group("/ext", requireExtension(d.Auth))
+	extAPI.GET("/session", ext.Session)
+	extAPI.GET("/queue", ext.Queue)
+	extAPI.POST("/applications/:id/start", ext.Start)
+	extAPI.POST("/applications/:id/resolve", ext.Resolve)
+	extAPI.GET("/applications/:id/resume", ext.Resume)
+	extAPI.GET("/applications/:id/cover-letter", ext.CoverLetter)
+	extAPI.POST("/applications/:id/status", ext.Report)
+
 	return r
 }

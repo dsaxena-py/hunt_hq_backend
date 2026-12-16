@@ -21,6 +21,9 @@ import (
 
 const (
 	SessionTTL = 30 * 24 * time.Hour
+	// ExtensionTTL is how long the browser extension stays connected
+	// without being used.
+	ExtensionTTL = 180 * 24 * time.Hour
 	// Sessions are extended when used, at most this often.
 	sessionRefreshAfter = 24 * time.Hour
 
@@ -192,16 +195,63 @@ func (s *Service) createSession(db *gorm.DB, userID uint) (string, time.Time, er
 		return "", time.Time{}, err
 	}
 	now := s.now()
-	sess := models.Session{UserID: userID, TokenHash: hash, ExpiresAt: now.Add(SessionTTL), LastUsedAt: now}
+	sess := models.Session{UserID: userID, TokenHash: hash, ExpiresAt: now.Add(SessionTTL), LastUsedAt: now, Kind: models.SessionWeb}
 	if err := db.Create(&sess).Error; err != nil {
 		return "", time.Time{}, err
 	}
 	return token, sess.ExpiresAt, nil
 }
 
-// Authenticate returns the user for a session token, extending the session
-// if it is in use.
+// Authenticate returns the user for a dashboard session token, extending
+// the session if it is in use. Extension tokens are rejected.
 func (s *Service) Authenticate(ctx context.Context, token string) (*models.User, error) {
+	return s.authenticate(ctx, token, models.SessionWeb)
+}
+
+// AuthenticateExtension returns the user for a browser extension token.
+func (s *Service) AuthenticateExtension(ctx context.Context, token string) (*models.User, error) {
+	return s.authenticate(ctx, token, models.SessionExtension)
+}
+
+// ConnectExtension creates a token for the browser extension, replacing
+// any earlier one: a user has one connected extension at a time.
+func (s *Service) ConnectExtension(ctx context.Context, userID uint) (string, error) {
+	token, hash, err := NewToken()
+	if err != nil {
+		return "", err
+	}
+	now := s.now()
+	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("user_id = ? AND kind = ?", userID, models.SessionExtension).Delete(&models.Session{}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&models.Session{UserID: userID, TokenHash: hash, ExpiresAt: now.Add(ExtensionTTL),
+			LastUsedAt: now, Kind: models.SessionExtension}).Error
+	})
+	return token, err
+}
+
+// DisconnectExtension revokes the user's extension token.
+func (s *Service) DisconnectExtension(ctx context.Context, userID uint) error {
+	return s.DB.WithContext(ctx).Where("user_id = ? AND kind = ?", userID, models.SessionExtension).Delete(&models.Session{}).Error
+}
+
+// ExtensionStatus returns when the user's extension was last used, or nil
+// if none is connected.
+func (s *Service) ExtensionStatus(ctx context.Context, userID uint) (*time.Time, error) {
+	var sess models.Session
+	err := s.DB.WithContext(ctx).Where("user_id = ? AND kind = ? AND expires_at > ?", userID, models.SessionExtension, s.now()).
+		Order("id DESC").First(&sess).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sess.LastUsedAt, nil
+}
+
+func (s *Service) authenticate(ctx context.Context, token, kind string) (*models.User, error) {
 	if token == "" {
 		return nil, ErrInvalidSession
 	}
@@ -213,6 +263,9 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*models.User,
 	}
 	if err != nil {
 		return nil, err
+	}
+	if sess.Kind != kind && !(kind == models.SessionWeb && sess.Kind == "") {
+		return nil, ErrInvalidSession
 	}
 	now := s.now()
 	if now.After(sess.ExpiresAt) {
@@ -226,8 +279,13 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*models.User,
 		}
 		return nil, err
 	}
-	if now.Sub(sess.LastUsedAt) > sessionRefreshAfter {
-		db.Model(&sess).Updates(map[string]any{"last_used_at": now, "expires_at": now.Add(SessionTTL)})
+	ttl, refresh := SessionTTL, sessionRefreshAfter
+	if kind == models.SessionExtension {
+		// Shown as "last used" on the extension page, so keep it fresher.
+		ttl, refresh = ExtensionTTL, time.Hour
+	}
+	if now.Sub(sess.LastUsedAt) > refresh {
+		db.Model(&sess).Updates(map[string]any{"last_used_at": now, "expires_at": now.Add(ttl)})
 	}
 	return &user, nil
 }

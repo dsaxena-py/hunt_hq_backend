@@ -55,7 +55,7 @@ All routes are under `/api/v1`. Everything except sign-up and sign-in needs a se
 | POST | `/auth/signin` | `{"email", "password"}` → `{"token", "expires_at", "user"}` |
 | POST | `/auth/signout` | End this session |
 | GET | `/auth/me` | The signed-in user |
-| GET, PUT | `/profile` | Contact details, links, work authorization, preferences (PUT replaces all fields) |
+| GET, PUT | `/profile` | Contact details, personal details (date of birth, citizenship, address), links, work authorization, preferences and voluntary self-identification (PUT replaces all fields). GET also returns `completion`: what auto apply still needs |
 | PUT, GET, DELETE | `/profile/resume` | Upload (multipart `file`, PDF or DOCX up to 5 MB), download or remove the resume. Uploading starts reading it with Claude (`parse_status`: `parsing`, `ready`, `failed`) |
 | POST | `/profile/resume/read` | Read the resume again (after a failure) |
 | GET | `/jobs?status=&route=&ats=&q=&limit=&offset=` | List jobs, newest first |
@@ -73,7 +73,10 @@ All routes are under `/api/v1`. Everything except sign-up and sign-in needs a se
 | GET | `/applications?status=` | Prepared applications, counts per status |
 | POST | `/applications/prepare` | Prepare applications (`{"job_ids": [...]}`, or empty for every waiting auto-apply job) |
 | GET, PATCH, DELETE | `/applications/:id` | View, edit answers and cover letter, discard |
-| POST | `/applications/approve` | Approve ready applications (`{"ids": [...]}` or `{"all_ready": true}`) |
+| POST | `/applications/approve` | Approve ready applications for the extension to send (`{"ids": [...]}` or `{"all_ready": true}`, plus `"resume": "uploaded" \| "tailored"`; tailored is used where one exists). Needs a complete profile |
+| GET, POST | `/jobs/:id/auto-apply` | GET: what auto apply needs for this job (supported site, profile completion, extension connected, tailored resume). POST `{"resume": "uploaded" \| "tailored"}`: prepare if needed and queue it for the extension |
+| GET | `/extension` | Whether the browser extension is connected, and when it last checked in |
+| POST, DELETE | `/extension/token` | Create the extension's token (replaces any earlier one) or disconnect it |
 
 Example (`TOKEN` is the `token` returned by sign-up or sign-in):
 
@@ -109,13 +112,24 @@ Cost: roughly $0.05 to $0.10 to read a resume, and about the same per check, wit
 For jobs routed `auto` (Greenhouse, Lever, Ashby), the backend prepares an application:
 
 1. Reads the form's questions. Greenhouse publishes them (`boards-api.greenhouse.io`); Lever and Ashby don't, so their standard fields are prepared and custom questions are found when submitting (`questions_complete: false`).
-2. Fills what the profile covers: name, email, phone, links, sponsorship, work authorization, relocation.
-3. Sends the resume (the tailored one if you made one for this job), profile, job description and the remaining questions to Claude (`ANTHROPIC_API_KEY`), which writes a cover letter and drafts answers. It is told never to invent facts; anything it isn't sure of is flagged for review. Demographic/EEO questions are never answered for you.
+2. Fills what the profile covers: name, email, phone, address, links, date of birth, citizenship, education, sponsorship, work authorization, relocation, start date and salary.
+3. Sends the resume (the tailored one if you made one for this job), profile, job description and the remaining questions to Claude (`ANTHROPIC_API_KEY`), which writes a cover letter and drafts answers. It is told never to invent facts; anything it isn't sure of is flagged for review. Voluntary self-identification (EEO) questions are answered only with the choice saved in the profile, "prefer not to say" included; Claude never answers them.
 4. The application is `ready` if every required answer is filled, else `needs_review`. You approve ready ones (one tap for all of them).
 
-Nothing is submitted yet: `approved` applications wait for the submitter (next step). With `AUTO_PREPARE=true`, new auto-apply jobs are prepared right after the daily fetch, at most `PREPARE_MAX_PER_RUN` per run.
+With `AUTO_PREPARE=true`, new auto-apply jobs are prepared right after the daily fetch, at most `PREPARE_MAX_PER_RUN` per run.
 
 Cost: roughly $0.05 to $0.10 per application with Claude Opus 5.5 at medium effort; the resume and profile are cached across a batch.
+
+### Sending (auto apply)
+
+Applications are sent by the Hunt HQ browser extension (in the frontend repo), in the user's own browser, so the portals see a normal visit. Auto apply is only allowed once the profile is 100% complete (`completion` on `GET /profile`), so forms never go out with guessed details.
+
+1. The user picks Auto apply on a job (or approves all ready ones) and chooses which resume to send: the uploaded one, or the one tailored for that job. That approval is what allows sending.
+2. The extension polls `GET /ext/queue`, claims an application (`POST /ext/applications/:id/start`, status `submitting`) and opens the form.
+3. It sends the form's questions to `POST /ext/applications/:id/resolve`. Answers come from the prepared application, then the profile, then Claude for open questions. File fields get the chosen resume (`GET .../resume`) and a cover letter PDF (`GET .../cover-letter`). Consent boxes and anything unanswered are left to the user.
+4. It reports `POST .../status` with `submitted` (the job becomes `applied`) or `needs_you` with a note.
+
+The extension has its own token (`sessions.kind = extension`, 180 days, one per user) that only works on `/api/v1/ext/*`; web session tokens don't work there, and the extension token doesn't work anywhere else.
 
 ## Layout
 

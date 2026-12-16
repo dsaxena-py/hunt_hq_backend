@@ -12,9 +12,16 @@ const (
 	AppNeedsReview = "needs_review" // some answers need the user
 	AppReady       = "ready"        // every required answer is filled
 	AppApproved    = "approved"     // the user approved it; waiting to be submitted
+	AppSubmitting  = "submitting"   // the extension is filling in the form
 	AppSubmitted   = "submitted"
 	AppNeedsYou    = "needs_you" // submission blocked (CAPTCHA, unknown field); finish by hand
 	AppFailed      = "failed"    // preparing failed; see Error
+)
+
+// Resume choices.
+const (
+	ResumeUploaded = "uploaded"
+	ResumeTailored = "tailored"
 )
 
 // Where an answer came from.
@@ -68,6 +75,15 @@ type Application struct {
 	// read ahead of time (Lever, Ashby); the submitter finds them on the page.
 	QuestionsComplete bool   `gorm:"not null" json:"questions_complete"`
 	Error             string `json:"error,omitempty"`
+
+	// ResumeChoice is the resume the extension attaches: "uploaded", or
+	// "tailored" for the one the user tailored for this job.
+	ResumeChoice string `gorm:"not null;default:uploaded" json:"resume_choice"`
+	// AutoSubmit approves the application as soon as it is prepared and
+	// ready, because the user already asked to apply.
+	AutoSubmit bool `gorm:"not null;default:false" json:"auto_submit"`
+	// SubmitNote is the extension's latest message (what needs the user).
+	SubmitNote string `json:"submit_note,omitempty"`
 
 	PreparedAt  *time.Time `json:"prepared_at"`
 	ApprovedAt  *time.Time `json:"approved_at"`

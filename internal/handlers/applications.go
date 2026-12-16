@@ -19,7 +19,7 @@ type ApplicationHandler struct {
 
 var appStatuses = map[string]bool{
 	models.AppPreparing: true, models.AppNeedsReview: true, models.AppReady: true, models.AppApproved: true,
-	models.AppSubmitted: true, models.AppNeedsYou: true, models.AppFailed: true,
+	models.AppSubmitted: true, models.AppNeedsYou: true, models.AppFailed: true, models.AppSubmitting: true,
 }
 
 // jobSummary loads the job fields the application screens show.
@@ -151,7 +151,7 @@ func (h *ApplicationHandler) Update(c *gin.Context) {
 		return
 	}
 	switch app.Status {
-	case models.AppPreparing, models.AppSubmitted, models.AppFailed:
+	case models.AppPreparing, models.AppSubmitting, models.AppSubmitted, models.AppFailed:
 		c.JSON(http.StatusConflict, gin.H{"error": "this application can't be edited while it is " + app.Status})
 		return
 	}
@@ -233,11 +233,15 @@ func (h *ApplicationHandler) Update(c *gin.Context) {
 }
 
 // Approve approves ready applications: the given ids, or all ready ones.
-// This is the user's go-ahead; nothing is submitted without it.
+// This is the user's go-ahead for the browser extension to send them;
+// nothing is submitted without it. Needs a complete profile. With
+// "resume": "tailored", each uses the resume tailored for its job when the
+// user finalized one, else the uploaded resume.
 func (h *ApplicationHandler) Approve(c *gin.Context) {
 	var body struct {
 		IDs      []uint `json:"ids"`
 		AllReady bool   `json:"all_ready"`
+		Resume   string `json:"resume"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		badRequest(c, "invalid body")
@@ -247,7 +251,36 @@ func (h *ApplicationHandler) Approve(c *gin.Context) {
 		badRequest(c, "give ids or all_ready")
 		return
 	}
+	// Without a resume choice, each application keeps the one it has (the
+	// review page approves one at a time this way).
+	keepChoice := body.Resume == ""
+	if keepChoice {
+		body.Resume = models.ResumeUploaded
+	}
+	if body.Resume != models.ResumeUploaded && body.Resume != models.ResumeTailored {
+		badRequest(c, "resume must be uploaded or tailored")
+		return
+	}
 	ctx := c.Request.Context()
+	if err := h.Apply.RequireComplete(ctx, uid(c)); err != nil {
+		applyError(c, err)
+		return
+	}
+	tailored := map[uint]bool{}
+	if body.Resume == models.ResumeTailored {
+		var jobIDs []uint
+		q := h.DB.WithContext(ctx).Model(&models.Application{}).Where("user_id = ? AND status = ?", uid(c), models.AppReady)
+		if !body.AllReady {
+			q = q.Where("id IN ?", body.IDs)
+		}
+		if err := q.Pluck("job_id", &jobIDs).Error; err != nil {
+			dbError(c, err)
+			return
+		}
+		for _, j := range jobIDs {
+			tailored[j] = h.Apply.HasTailored(ctx, uid(c), j)
+		}
+	}
 	var approved, skipped int64
 	err := h.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		scope := func() *gorm.DB {
@@ -261,7 +294,19 @@ func (h *ApplicationHandler) Approve(c *gin.Context) {
 		if err := scope().Pluck("job_id", &jobIDs).Error; err != nil {
 			return err
 		}
-		res := scope().Updates(map[string]any{"status": models.AppApproved, "approved_at": time.Now()})
+		for _, j := range jobIDs {
+			if keepChoice {
+				break
+			}
+			choice := models.ResumeUploaded
+			if tailored[j] {
+				choice = models.ResumeTailored
+			}
+			if err := scope().Where("job_id = ?", j).Update("resume_choice", choice).Error; err != nil {
+				return err
+			}
+		}
+		res := scope().Updates(map[string]any{"status": models.AppApproved, "approved_at": time.Now(), "auto_submit": true, "submit_note": ""})
 		if res.Error != nil {
 			return res.Error
 		}

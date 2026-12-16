@@ -22,7 +22,15 @@ type Session struct {
 	TokenHash  string    `gorm:"uniqueIndex;not null"`
 	ExpiresAt  time.Time `gorm:"index;not null"`
 	LastUsedAt time.Time
+	// Kind is "web" for the dashboard or "extension" for the browser
+	// extension, which can only use the extension routes.
+	Kind string `gorm:"not null;default:web;index"`
 }
+
+const (
+	SessionWeb       = "web"
+	SessionExtension = "extension"
+)
 
 // Work authorization values.
 const (
@@ -41,18 +49,69 @@ const (
 	RemoteOnsite = "onsite"
 )
 
+// Education levels.
+const (
+	EduHighSchool = "high_school"
+	EduAssociate  = "associate"
+	EduBachelor   = "bachelor"
+	EduMaster     = "master"
+	EduDoctorate  = "doctorate"
+	EduOther      = "other"
+)
+
+// When the user can start.
+const (
+	StartNow     = "immediately"
+	Start2Weeks  = "2_weeks"
+	Start1Month  = "1_month"
+	Start2Months = "2_months"
+	Start3Months = "3_months"
+)
+
+// Voluntary self-identification answers (US EEO questions). "decline" is
+// always a valid choice; forms are answered exactly as the user chose.
+const (
+	SelfIDDecline = "decline"
+
+	GenderMale      = "male"
+	GenderFemale    = "female"
+	GenderNonBinary = "non_binary"
+
+	EthnicityHispanic  = "hispanic"
+	EthnicityWhite     = "white"
+	EthnicityBlack     = "black"
+	EthnicityAsian     = "asian"
+	EthnicityNative    = "native_american"
+	EthnicityPacific   = "pacific_islander"
+	EthnicityTwoOrMore = "two_or_more"
+
+	VeteranNo  = "not_veteran"
+	VeteranYes = "protected_veteran"
+
+	DisabilityNo  = "no"
+	DisabilityYes = "yes"
+)
+
 // Profile holds the details used to fill in job applications.
 type Profile struct {
 	UserID    uint      `gorm:"primaryKey" json:"-"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 
-	FirstName string `json:"first_name"`
-	LastName  string `json:"last_name"`
-	Phone     string `json:"phone"`
-	City      string `json:"city"`
-	State     string `json:"state"`
-	Country   string `json:"country"`
+	FirstName     string `json:"first_name"`
+	LastName      string `json:"last_name"`
+	PreferredName string `json:"preferred_name"`
+	Pronouns      string `json:"pronouns"`
+	Phone         string `json:"phone"`
+	AddressLine1  string `json:"address_line1"`
+	AddressLine2  string `json:"address_line2"`
+	City          string `json:"city"`
+	State         string `json:"state"`
+	PostalCode    string `json:"postal_code"`
+	Country       string `json:"country"`
+
+	DateOfBirth string `json:"date_of_birth"` // YYYY-MM-DD
+	Citizenship string `json:"citizenship"`   // country of citizenship
 
 	LinkedInURL  string `json:"linkedin_url"`
 	GitHubURL    string `json:"github_url"`
@@ -61,16 +120,24 @@ type Profile struct {
 	CurrentTitle    string `json:"current_title"`
 	CurrentCompany  string `json:"current_company"`
 	YearsExperience *int   `json:"years_experience"`
+	EducationLevel  string `json:"education_level"` // see Edu* constants
 
 	WorkAuthorization string `json:"work_authorization"` // see WorkAuth* constants
 	NeedsSponsorship  *bool  `json:"needs_sponsorship"`
 	WillingToRelocate *bool  `json:"willing_to_relocate"`
 
-	TargetTitles     datatypes.JSONSlice[string] `gorm:"type:jsonb" json:"target_titles"`
-	TargetLocations  datatypes.JSONSlice[string] `gorm:"type:jsonb" json:"target_locations"`
-	RemotePreference string                      `json:"remote_preference"` // see Remote* constants
-	MinSalary        *int                        `json:"min_salary"`        // yearly, in SalaryCurrency
-	SalaryCurrency   string                      `json:"salary_currency"`
+	TargetTitles      datatypes.JSONSlice[string] `gorm:"type:jsonb" json:"target_titles"`
+	TargetLocations   datatypes.JSONSlice[string] `gorm:"type:jsonb" json:"target_locations"`
+	RemotePreference  string                      `json:"remote_preference"` // see Remote* constants
+	MinSalary         *int                        `json:"min_salary"`        // yearly, in SalaryCurrency
+	SalaryCurrency    string                      `json:"salary_currency"`
+	StartAvailability string                      `json:"start_availability"` // see Start* constants
+
+	// Voluntary self-identification; see SelfID* constants.
+	Gender     string `json:"gender"`
+	Ethnicity  string `json:"ethnicity"`
+	Veteran    string `json:"veteran"`
+	Disability string `json:"disability"`
 }
 
 // Resume is the user's uploaded resume file. One per user for now.
