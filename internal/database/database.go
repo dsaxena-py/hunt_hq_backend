@@ -3,9 +3,11 @@ package database
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/config"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -13,6 +15,12 @@ import (
 
 // Connect opens a Gorm connection to Postgres, configures the pool and verifies it with a ping.
 func Connect(cfg config.DBConfig, debug bool) (*gorm.DB, error) {
+	if pc, err := pgconn.ParseConfig(cfg.DSN()); err == nil {
+		log.Printf("connecting to postgres at %s:%d db=%s user=%s", pc.Host, pc.Port, pc.Database, pc.User)
+	} else {
+		return nil, fmt.Errorf("invalid database config (check DATABASE_URL / DB_* vars): %w", err)
+	}
+
 	logLevel := logger.Warn
 	if debug {
 		logLevel = logger.Info
