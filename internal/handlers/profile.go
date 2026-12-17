@@ -34,6 +34,8 @@ type profileResponse struct {
 	AIEnabled bool            `json:"ai_enabled"` // resumes are read and can be tailored
 	// Completion is what auto apply still needs from the profile.
 	Completion apply.Completion `json:"completion"`
+	// Trial is the free trial's state (shown in the header).
+	Trial models.Trial `json:"trial"`
 }
 
 func (h *ProfileHandler) Get(c *gin.Context) {
@@ -44,7 +46,7 @@ func (h *ProfileHandler) Get(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
-	resp := profileResponse{Email: user.Email, Profile: &profile, AIEnabled: h.Resume.Enabled()}
+	resp := profileResponse{Email: user.Email, Profile: &profile, AIEnabled: h.Resume.Enabled(), Trial: user.TrialAt(time.Now())}
 	var resume models.Resume
 	err := db.Omit("data").Where("user_id = ?", user.ID).First(&resume).Error
 	if err == nil {

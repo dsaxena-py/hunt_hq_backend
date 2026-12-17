@@ -28,6 +28,8 @@ func Migrate(db *gorm.DB) error {
 	for _, stmt := range []string{
 		"UPDATE search_queries SET role = query WHERE role = ''",
 		"UPDATE search_queries SET work_site = 'remote' WHERE remote_only AND work_site = 'any'",
+		// Accounts made before the free trial existed start theirs now.
+		fmt.Sprintf("UPDATE users SET trial_ends_at = now() + interval '%d days' WHERE trial_ends_at IS NULL", models.TrialDays),
 	} {
 		if err := db.Exec(stmt).Error; err != nil {
 			return fmt.Errorf("migrate: %s: %w", stmt, err)

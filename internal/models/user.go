@@ -12,6 +12,34 @@ type User struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 	Email        string    `gorm:"uniqueIndex;not null" json:"email"` // stored lowercased
 	PasswordHash string    `gorm:"not null" json:"-"`
+	// End of the free trial (TrialDays after sign-up). Not enforced yet:
+	// there are no paid plans to move to.
+	TrialEndsAt *time.Time `json:"trial_ends_at"`
+}
+
+// TrialDays is the length of the free trial. The frontend's Terms of
+// Service (src/lib/legal.ts) promise the same number.
+const TrialDays = 14
+
+// Trial is where a user is in the free trial.
+type Trial struct {
+	EndsAt   time.Time `json:"ends_at"`
+	DaysLeft int       `json:"days_left"` // whole days, rounded up; 0 once ended
+	Active   bool      `json:"active"`
+}
+
+// TrialAt reports the user's trial as of now.
+func (u User) TrialAt(now time.Time) Trial {
+	end := u.CreatedAt.AddDate(0, 0, TrialDays)
+	if u.TrialEndsAt != nil {
+		end = *u.TrialEndsAt
+	}
+	t := Trial{EndsAt: end}
+	if left := end.Sub(now); left > 0 {
+		t.Active = true
+		t.DaysLeft = int((left + 24*time.Hour - 1) / (24 * time.Hour))
+	}
+	return t
 }
 
 // Session is a signed-in device. Only a hash of the token is stored.

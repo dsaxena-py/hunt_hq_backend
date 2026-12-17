@@ -43,6 +43,8 @@ Jobs are merged when the same company, title and location show up again. Each jo
 
 Each user signs up with an email and password (hashed with bcrypt). Signing in returns a session token, valid for 30 days and extended while in use; send it as `Authorization: Bearer <token>`. Jobs, searches, Workday companies and fetches belong to the user who created them. The first account to sign up takes over any data created before accounts existed.
 
+New accounts get a 14-day free trial (`users.trial_ends_at`, `models.TrialDays`); accounts made before the trial existed got 14 days from the first start with this version. `GET /profile` returns `trial` (`ends_at`, `days_left`, `active`). The trial isn't enforced yet: there are no paid plans or payments.
+
 Sign-in is limited to 10 attempts per email and 30 per IP address every 15 minutes. Set `SIGNUPS_ENABLED=false` to stop new accounts.
 
 ### API

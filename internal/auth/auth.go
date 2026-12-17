@@ -122,7 +122,8 @@ func (s *Service) SignUp(ctx context.Context, email, password, firstName, lastNa
 		return nil, "", time.Time{}, err
 	}
 
-	user := &models.User{Email: email, PasswordHash: hash}
+	trialEnd := time.Now().AddDate(0, 0, models.TrialDays)
+	user := &models.User{Email: email, PasswordHash: hash, TrialEndsAt: &trialEnd}
 	var token string
 	var expires time.Time
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
