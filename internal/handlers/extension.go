@@ -108,6 +108,7 @@ func (h *ExtensionHandler) JobOptions(c *gin.Context) {
 		"ats":                 job.ApplyATS,
 		"completion":          completion,
 		"extension_connected": last != nil,
+		"trial_active":        currentUser(c).TrialAt(time.Now()).Active,
 		"has_tailored":        h.Apply.HasTailored(ctx, uid(c), id),
 		"resume_file_name":    resumeName,
 		"application":         app,
@@ -175,6 +176,11 @@ func toQueueItem(a models.Application) queueItem {
 // Queue lists approved applications waiting to be sent. GET /ext/queue
 func (h *ExtensionHandler) Queue(c *gin.Context) {
 	ctx := c.Request.Context()
+	if !currentUser(c).TrialAt(time.Now()).Active {
+		// Approved applications wait until the trial is extended.
+		c.JSON(http.StatusOK, gin.H{"applications": []queueItem{}, "blocked": "Your free trial has ended."})
+		return
+	}
 	if err := h.Apply.RequireComplete(ctx, uid(c)); err != nil {
 		// Nothing is sent until the profile is complete.
 		c.JSON(http.StatusOK, gin.H{"applications": []queueItem{}, "blocked": err.Error()})

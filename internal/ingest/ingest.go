@@ -152,13 +152,17 @@ func (s *Service) StartRun(userID uint, trigger string) (*models.FetchRun, error
 }
 
 // RunScheduled fetches jobs for every user with an enabled search or Workday
-// company, one user at a time.
+// company and a free trial that hasn't ended, one user at a time.
 func (s *Service) RunScheduled(ctx context.Context) {
 	var userIDs []uint
 	err := s.DB.WithContext(ctx).Raw(`
-		SELECT user_id FROM search_queries WHERE enabled AND user_id <> 0
-		UNION
-		SELECT user_id FROM workday_companies WHERE enabled AND user_id <> 0`).Scan(&userIDs).Error
+		SELECT u.id FROM users u
+		WHERE COALESCE(u.trial_ends_at, u.created_at + make_interval(days => ?)) > now()
+		  AND u.id IN (
+			SELECT user_id FROM search_queries WHERE enabled
+			UNION
+			SELECT user_id FROM workday_companies WHERE enabled)
+		ORDER BY u.id`, models.TrialDays).Scan(&userIDs).Error
 	if err != nil {
 		log.Printf("scheduled fetch: list users: %v", err)
 		return

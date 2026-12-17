@@ -32,3 +32,29 @@ func TestTrialAt(t *testing.T) {
 		t.Errorf("default end = %v, want %v", got.EndsAt, end)
 	}
 }
+
+func TestCanAskForTrial(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) User { e := now.Add(d); return User{TrialEndsAt: &e} }
+	req := func(status string) TrialExtensionRequest { return TrialExtensionRequest{Status: status} }
+	cases := []struct {
+		name string
+		u    User
+		reqs []TrialExtensionRequest
+		ok   bool
+	}{
+		{"plenty of trial left", at(10 * 24 * time.Hour), nil, false},
+		{"last 3 days", at(2 * 24 * time.Hour), nil, true},
+		{"exactly 3 days", at(TrialAskWindow), nil, true},
+		{"ended", at(-time.Hour), nil, true},
+		{"waiting for a reply", at(-time.Hour), []TrialExtensionRequest{req(TrialRequestPending)}, false},
+		{"declined before", at(-time.Hour), []TrialExtensionRequest{req(TrialRequestDeclined)}, true},
+		{"asked too often", at(-time.Hour), []TrialExtensionRequest{req(TrialRequestApproved), req(TrialRequestDeclined), req(TrialRequestApproved)}, false},
+	}
+	for _, c := range cases {
+		ok, why := CanAskForTrial(c.u, c.reqs, now)
+		if ok != c.ok || (!ok && why == "") {
+			t.Errorf("%s: got %v %q, want %v", c.name, ok, why, c.ok)
+		}
+	}
+}

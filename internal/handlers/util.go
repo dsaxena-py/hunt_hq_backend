@@ -22,6 +22,9 @@ func currentUser(c *gin.Context) *models.User {
 	return c.MustGet(userKey).(*models.User)
 }
 
+// CurrentUser is the signed-in user (for middleware outside this package).
+func CurrentUser(c *gin.Context) *models.User { return currentUser(c) }
+
 func uid(c *gin.Context) uint { return currentUser(c).ID }
 
 func idParam(c *gin.Context) (uint, bool) {

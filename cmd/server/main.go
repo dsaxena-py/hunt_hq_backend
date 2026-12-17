@@ -102,7 +102,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router.New(router.Deps{DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, SignupsEnabled: cfg.SignupsEnabled}),
+		Handler:           router.New(router.Deps{DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, SignupsEnabled: cfg.SignupsEnabled, AdminEmails: cfg.AdminEmails}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

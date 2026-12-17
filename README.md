@@ -43,7 +43,11 @@ Jobs are merged when the same company, title and location show up again. Each jo
 
 Each user signs up with an email and password (hashed with bcrypt). Signing in returns a session token, valid for 30 days and extended while in use; send it as `Authorization: Bearer <token>`. Jobs, searches, Workday companies and fetches belong to the user who created them. The first account to sign up takes over any data created before accounts existed.
 
-New accounts get a 14-day free trial (`users.trial_ends_at`, `models.TrialDays`); accounts made before the trial existed got 14 days from the first start with this version. `GET /profile` returns `trial` (`ends_at`, `days_left`, `active`). The trial isn't enforced yet: there are no paid plans or payments.
+New accounts get a 14-day free trial (`users.trial_ends_at`, `models.TrialDays`); accounts made before the trial existed got 14 days from the first start with this version. `GET /profile` returns `trial` (`ends_at`, `days_left`, `active`). There are no paid plans or payments yet.
+
+When the trial ends, everything that fetches jobs, calls Claude or sends applications is paused (`requireTrial` in `internal/router/auth.go` answers `402` with `"code": "trial_ended"`): the daily fetch and `POST /fetch-runs`, resume upload and reading, resume checks, preparing and approving applications, auto apply, and the extension's queue. Signing in, viewing and editing, and downloads keep working, and nothing is deleted.
+
+Users can ask for more time (`GET /trial`, `POST /trial/extension` with an optional `reason`) in the trial's last 3 days or after it ends: one pending request at a time, at most 3 per account. Admins, listed in `ADMIN_EMAILS`, see them at `GET /admin/trial-requests` (`?status=decided` for the last 50 decisions) and answer with `POST /admin/trial-requests/:id` (`{"decision": "approve" | "decline", "days": 1-90, "response": "..."}`). Approving adds the days to the later of the trial's end and now. Admin routes answer 404 to everyone else.
 
 Sign-in is limited to 10 attempts per email and 30 per IP address every 15 minutes. Set `SIGNUPS_ENABLED=false` to stop new accounts.
 

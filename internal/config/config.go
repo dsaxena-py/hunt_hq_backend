@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -37,6 +38,10 @@ type Config struct {
 	GreenhouseBaseURL string // override for testing
 	PrepareMaxPerRun  int    // applications prepared per batch (cost control)
 	AutoPrepare       bool   // prepare new auto-apply jobs after the daily fetch
+
+	// AdminEmails can approve or decline trial extension requests
+	// (ADMIN_EMAILS, comma-separated).
+	AdminEmails []string
 }
 
 type DBConfig struct {
@@ -97,6 +102,7 @@ func Load() (*Config, error) {
 		GreenhouseBaseURL: os.Getenv("GREENHOUSE_BASE_URL"),
 		PrepareMaxPerRun:  getEnvInt("PREPARE_MAX_PER_RUN", 25),
 		AutoPrepare:       getEnvBool("AUTO_PREPARE", true),
+		AdminEmails:       emailList(os.Getenv("ADMIN_EMAILS")),
 		DB: DBConfig{
 			URL:                  os.Getenv("DATABASE_URL"),
 			Host:                 getEnv("DB_HOST", "localhost"),
@@ -149,4 +155,15 @@ func getEnvBool(key string, fallback bool) bool {
 		return v
 	}
 	return fallback
+}
+
+// emailList splits "a@x.com, B@y.com" into lowercased addresses.
+func emailList(v string) []string {
+	var out []string
+	for _, e := range strings.Split(v, ",") {
+		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
 }

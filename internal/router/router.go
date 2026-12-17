@@ -19,6 +19,7 @@ type Deps struct {
 	Apply          *apply.Service
 	Resume         *resume.Service
 	SignupsEnabled bool
+	AdminEmails    []string
 }
 
 func New(d Deps) *gin.Engine {
@@ -44,18 +45,26 @@ func New(d Deps) *gin.Engine {
 	api.POST("/auth/signup", authH.SignUp)
 	api.POST("/auth/signin", authH.SignIn)
 
-	// Everything below needs a signed-in user.
+	// Everything below needs a signed-in user. Routes with requireTrial are
+	// paused once the free trial ends.
 	priv := api.Group("", requireUser(d.Auth))
 	priv.POST("/auth/signout", authH.SignOut)
 	priv.GET("/auth/me", authH.Me)
 
-	profile := &handlers.ProfileHandler{DB: d.DB, Resume: d.Resume}
+	trial := &handlers.TrialHandler{DB: d.DB, Admins: d.AdminEmails}
+	priv.GET("/trial", trial.Get)
+	priv.POST("/trial/extension", trial.RequestExtension)
+	admin := priv.Group("/admin", trial.RequireAdmin)
+	admin.GET("/trial-requests", trial.ListRequests)
+	admin.POST("/trial-requests/:id", trial.Decide)
+
+	profile := &handlers.ProfileHandler{DB: d.DB, Resume: d.Resume, Trial: trial}
 	priv.GET("/profile", profile.Get)
 	priv.PUT("/profile", profile.Update)
-	priv.PUT("/profile/resume", profile.UploadResume)
+	priv.PUT("/profile/resume", requireTrial, profile.UploadResume)
 	priv.GET("/profile/resume", profile.DownloadResume)
 	priv.DELETE("/profile/resume", profile.DeleteResume)
-	priv.POST("/profile/resume/read", profile.ReadResume)
+	priv.POST("/profile/resume/read", requireTrial, profile.ReadResume)
 
 	jobs := &handlers.JobsHandler{DB: d.DB}
 	priv.GET("/jobs", jobs.List)
@@ -64,7 +73,7 @@ func New(d Deps) *gin.Engine {
 
 	review := &handlers.ResumeReviewHandler{DB: d.DB, Resume: d.Resume}
 	priv.GET("/jobs/:id/resume-review", review.Get)
-	priv.POST("/jobs/:id/resume-review", review.Start)
+	priv.POST("/jobs/:id/resume-review", requireTrial, review.Start)
 	priv.PUT("/jobs/:id/resume-review/selection", review.Select)
 	priv.GET("/jobs/:id/resume.pdf", review.PDF)
 
@@ -79,14 +88,14 @@ func New(d Deps) *gin.Engine {
 	priv.DELETE("/workday-companies/:id", src.DeleteWorkdayCompany)
 
 	fetch := &handlers.FetchHandler{DB: d.DB, Service: d.Ingest}
-	priv.POST("/fetch-runs", fetch.Start)
+	priv.POST("/fetch-runs", requireTrial, fetch.Start)
 	priv.GET("/fetch-runs", fetch.List)
 	priv.GET("/fetch-runs/:id", fetch.Get)
 
 	apps := &handlers.ApplicationHandler{DB: d.DB, Apply: d.Apply}
 	priv.GET("/applications", apps.List)
-	priv.POST("/applications/prepare", apps.Prepare)
-	priv.POST("/applications/approve", apps.Approve)
+	priv.POST("/applications/prepare", requireTrial, apps.Prepare)
+	priv.POST("/applications/approve", requireTrial, apps.Approve)
 	priv.GET("/applications/:id", apps.Get)
 	priv.PATCH("/applications/:id", apps.Update)
 	priv.DELETE("/applications/:id", apps.Delete)
@@ -96,14 +105,14 @@ func New(d Deps) *gin.Engine {
 	priv.POST("/extension/token", ext.Connect)
 	priv.DELETE("/extension/token", ext.Disconnect)
 	priv.GET("/jobs/:id/auto-apply", ext.JobOptions)
-	priv.POST("/jobs/:id/auto-apply", ext.AutoApply)
+	priv.POST("/jobs/:id/auto-apply", requireTrial, ext.AutoApply)
 
 	// The browser extension, with its own token.
 	extAPI := api.Group("/ext", requireExtension(d.Auth))
 	extAPI.GET("/session", ext.Session)
 	extAPI.GET("/queue", ext.Queue)
-	extAPI.POST("/applications/:id/start", ext.Start)
-	extAPI.POST("/applications/:id/resolve", ext.Resolve)
+	extAPI.POST("/applications/:id/start", requireTrial, ext.Start)
+	extAPI.POST("/applications/:id/resolve", requireTrial, ext.Resolve)
 	extAPI.GET("/applications/:id/resume", ext.Resume)
 	extAPI.GET("/applications/:id/cover-letter", ext.CoverLetter)
 	extAPI.POST("/applications/:id/status", ext.Report)

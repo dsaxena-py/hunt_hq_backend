@@ -25,6 +25,7 @@ const MaxResumeBytes = 5 << 20
 type ProfileHandler struct {
 	DB     *gorm.DB
 	Resume *resume.Service
+	Trial  *TrialHandler
 }
 
 type profileResponse struct {
@@ -34,8 +35,11 @@ type profileResponse struct {
 	AIEnabled bool            `json:"ai_enabled"` // resumes are read and can be tailored
 	// Completion is what auto apply still needs from the profile.
 	Completion apply.Completion `json:"completion"`
-	// Trial is the free trial's state (shown in the header).
-	Trial models.Trial `json:"trial"`
+	// The free trial and any extension request (shown in the header and
+	// the trial notice).
+	trialState
+	// IsAdmin: the user can review trial extension requests.
+	IsAdmin bool `json:"is_admin"`
 }
 
 func (h *ProfileHandler) Get(c *gin.Context) {
@@ -46,9 +50,15 @@ func (h *ProfileHandler) Get(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
-	resp := profileResponse{Email: user.Email, Profile: &profile, AIEnabled: h.Resume.Enabled(), Trial: user.TrialAt(time.Now())}
+	resp := profileResponse{Email: user.Email, Profile: &profile, AIEnabled: h.Resume.Enabled(), IsAdmin: h.Trial.IsAdmin(user)}
+	ts, err := h.Trial.state(db, user)
+	if err != nil {
+		dbError(c, err)
+		return
+	}
+	resp.trialState = ts
 	var resume models.Resume
-	err := db.Omit("data").Where("user_id = ?", user.ID).First(&resume).Error
+	err = db.Omit("data").Where("user_id = ?", user.ID).First(&resume).Error
 	if err == nil {
 		resp.Resume = &resume
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {

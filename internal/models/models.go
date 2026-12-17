@@ -14,5 +14,6 @@ func All() []any {
 		&Resume{},
 		&Application{},
 		&ResumeReview{},
+		&TrialExtensionRequest{},
 	}
 }
