@@ -7,7 +7,9 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/handlers"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/interview"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/watch"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -18,8 +20,12 @@ type Deps struct {
 	Auth           *auth.Service
 	Apply          *apply.Service
 	Resume         *resume.Service
+	Watch          *watch.Service
+	Interview      *interview.Service
 	SignupsEnabled bool
 	AdminEmails    []string
+	// Loc is the app's time zone (FETCH_TIMEZONE), for the weekly report.
+	Loc *time.Location
 }
 
 func New(d Deps) *gin.Engine {
@@ -70,6 +76,7 @@ func New(d Deps) *gin.Engine {
 	priv.GET("/jobs", jobs.List)
 	priv.GET("/jobs/:id", jobs.Get)
 	priv.PATCH("/jobs/:id", jobs.Update)
+	priv.GET("/visa-data", jobs.VisaData)
 
 	review := &handlers.ResumeReviewHandler{DB: d.DB, Resume: d.Resume}
 	priv.GET("/jobs/:id/resume-review", review.Get)
@@ -86,6 +93,24 @@ func New(d Deps) *gin.Engine {
 	priv.POST("/workday-companies", src.CreateWorkdayCompany)
 	priv.PATCH("/workday-companies/:id", src.UpdateWorkdayCompany)
 	priv.DELETE("/workday-companies/:id", src.DeleteWorkdayCompany)
+
+	watchH := &handlers.WatchHandler{DB: d.DB, Watch: d.Watch}
+	priv.GET("/watchlist", watchH.List)
+	priv.POST("/watchlist", requireTrial, watchH.Create)
+	priv.PATCH("/watchlist/:id", watchH.Update)
+	priv.DELETE("/watchlist/:id", watchH.Delete)
+	priv.POST("/watchlist/:id/check", requireTrial, watchH.Check)
+
+	alerts := &handlers.AlertsHandler{DB: d.DB}
+	priv.GET("/alerts", alerts.List)
+	priv.POST("/alerts/read", alerts.MarkRead)
+
+	prepH := &handlers.InterviewHandler{DB: d.DB, Interview: d.Interview}
+	priv.GET("/jobs/:id/interview-prep", prepH.Get)
+	priv.POST("/jobs/:id/interview-prep", requireTrial, prepH.Start)
+
+	reportH := &handlers.ReportHandler{DB: d.DB, Loc: d.Loc}
+	priv.GET("/report", reportH.Get)
 
 	fetch := &handlers.FetchHandler{DB: d.DB, Service: d.Ingest}
 	priv.POST("/fetch-runs", requireTrial, fetch.Start)

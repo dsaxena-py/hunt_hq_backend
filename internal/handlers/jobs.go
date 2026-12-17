@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/visa"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -18,7 +20,10 @@ var validStatuses = map[string]bool{
 }
 
 // List returns jobs, newest first.
-// Filters: status, route (auto|manual), work_site, ats, q (title/company search).
+// Filters: status, route (auto|manual), work_site, ats, q (title/company search),
+// visa (likely: the posting offers sponsorship or the employer has filed
+// H-1Bs, and the posting doesn't rule it out; open: the posting doesn't rule
+// it out), outcome (any: has an outcome; or one outcome).
 // Paging: limit (default 50, max 200), offset.
 func (h *JobsHandler) List(c *gin.Context) {
 	q := h.DB.WithContext(c.Request.Context()).Model(&models.Job{}).Where("user_id = ?", uid(c))
@@ -33,6 +38,18 @@ func (h *JobsHandler) List(c *gin.Context) {
 	}
 	if a := c.Query("ats"); a != "" {
 		q = q.Where("apply_ats = ?", a)
+	}
+	switch c.Query("visa") {
+	case "likely":
+		q = q.Where("visa_posting <> ? AND (visa_posting = ? OR company_key IN (SELECT name_key FROM sponsor_employers WHERE filings > 0))",
+			models.VisaNo, models.VisaYes)
+	case "open":
+		q = q.Where("visa_posting <> ?", models.VisaNo)
+	}
+	if o := c.Query("outcome"); o == "any" {
+		q = q.Where("outcome <> ''")
+	} else if o != "" {
+		q = q.Where("outcome = ?", o)
 	}
 	if text := c.Query("q"); text != "" {
 		like := "%" + text + "%"
@@ -49,6 +66,9 @@ func (h *JobsHandler) List(c *gin.Context) {
 		Limit(queryInt(c, "limit", 50, 200)).
 		Offset(queryInt(c, "offset", 0, 1<<30)).
 		Find(&jobs).Error
+	if err == nil {
+		err = visa.Attach(c.Request.Context(), h.DB, jobs)
+	}
 	if err != nil {
 		dbError(c, err)
 		return
@@ -66,11 +86,18 @@ func (h *JobsHandler) Get(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, job)
+	one := []models.Job{job}
+	if err := visa.Attach(c.Request.Context(), h.DB, one); err != nil {
+		dbError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, one[0])
 }
 
 type updateJobRequest struct {
 	Status *string `json:"status"`
+	// Outcome is what happened after applying; setting one marks the job applied.
+	Outcome *string `json:"outcome"`
 }
 
 func (h *JobsHandler) Update(c *gin.Context) {
@@ -83,8 +110,16 @@ func (h *JobsHandler) Update(c *gin.Context) {
 		badRequest(c, err.Error())
 		return
 	}
-	if req.Status == nil || !validStatuses[*req.Status] {
+	if req.Status == nil && req.Outcome == nil {
+		badRequest(c, "send a status or an outcome")
+		return
+	}
+	if req.Status != nil && !validStatuses[*req.Status] {
 		badRequest(c, "status must be one of: new, ready, applied, skipped")
+		return
+	}
+	if req.Outcome != nil && !models.ValidOutcome(*req.Outcome) {
+		badRequest(c, "outcome must be one of: replied, interview, offer, rejected, or empty")
 		return
 	}
 	var job models.Job
@@ -93,9 +128,47 @@ func (h *JobsHandler) Update(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
-	if err := db.Model(&job).Update("status", *req.Status).Error; err != nil {
+	now := time.Now()
+	updates := map[string]any{}
+	status := job.Status
+	if req.Status != nil {
+		status = *req.Status
+	}
+	if req.Outcome != nil && *req.Outcome != job.Outcome {
+		updates["outcome"] = *req.Outcome
+		if *req.Outcome == models.OutcomeNone {
+			updates["outcome_at"] = nil
+		} else {
+			updates["outcome_at"] = now
+			status = models.JobStatusApplied // an outcome means they applied
+		}
+	}
+	if status != job.Status {
+		updates["status"] = status
+	}
+	if status == models.JobStatusApplied && job.AppliedAt == nil {
+		updates["applied_at"] = now
+	}
+	if len(updates) > 0 {
+		if err := db.Model(&job).Updates(updates).Error; err != nil {
+			dbError(c, err)
+			return
+		}
+	}
+	c.JSON(http.StatusOK, job)
+}
+
+// VisaData says whether H-1B filing data has been imported, and for which year.
+func (h *JobsHandler) VisaData(c *gin.Context) {
+	var row struct {
+		Employers  int64
+		FiscalYear string
+	}
+	err := h.DB.WithContext(c.Request.Context()).Raw(
+		"SELECT COUNT(*) AS employers, COALESCE(MAX(fiscal_year), '') AS fiscal_year FROM sponsor_employers").Scan(&row).Error
+	if err != nil {
 		dbError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, job)
+	c.JSON(http.StatusOK, gin.H{"loaded": row.Employers > 0, "employers": row.Employers, "fiscal_year": row.FiscalYear})
 }

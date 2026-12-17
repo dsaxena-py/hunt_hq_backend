@@ -198,7 +198,8 @@ func (s *Service) Report(ctx context.Context, userID, appID uint, status, note s
 			return err
 		}
 		if status == models.AppSubmitted {
-			return tx.Model(&models.Job{}).Where("user_id = ? AND id = ?", userID, app.JobID).Update("status", "applied").Error
+			return tx.Model(&models.Job{}).Where("user_id = ? AND id = ?", userID, app.JobID).
+				Updates(map[string]any{"status": models.JobStatusApplied, "applied_at": gorm.Expr("COALESCE(applied_at, now())")}).Error
 		}
 		return nil
 	})

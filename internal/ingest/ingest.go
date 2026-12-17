@@ -11,10 +11,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dsaxena-py/hunt_hq_backend/internal/ats"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/jsearch"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/workday"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/visa"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -38,12 +40,28 @@ type Service struct {
 // Store saves jobs, merging any that match an existing job. It returns how
 // many new jobs were created.
 func (s *Service) Store(ctx context.Context, userID uint, jobs []sources.Job, searchQueryID *uint) (int, error) {
-	return s.store(ctx, userID, jobs, searchQueryID, nil)
+	created, err := s.store(ctx, userID, jobs, Origin{SearchQueryID: searchQueryID}, nil)
+	return len(created), err
 }
 
-// store saves the jobs that pass keep (all of them when keep is nil).
-func (s *Service) store(ctx context.Context, userID uint, jobs []sources.Job, searchQueryID *uint, keep func(sources.Job, string) bool) (int, error) {
-	created := 0
+// Origin is where stored jobs were found.
+type Origin struct {
+	SearchQueryID *uint
+	// WatchID is set for jobs from a watched company's own board: their
+	// links are the employer's, so they can be auto-applied.
+	WatchID *uint
+}
+
+// StoreFromWatch saves jobs found on a watched company's board and returns
+// the ones that are new.
+func (s *Service) StoreFromWatch(ctx context.Context, userID, watchID uint, jobs []sources.Job) ([]models.Job, error) {
+	return s.store(ctx, userID, jobs, Origin{WatchID: &watchID}, nil)
+}
+
+// store saves the jobs that pass keep (all of them when keep is nil) and
+// returns the new ones.
+func (s *Service) store(ctx context.Context, userID uint, jobs []sources.Job, origin Origin, keep func(sources.Job, string) bool) ([]models.Job, error) {
+	var created []models.Job
 	for _, sj := range jobs {
 		if sj.Title == "" || sj.Company == "" {
 			continue
@@ -52,20 +70,26 @@ func (s *Service) store(ctx context.Context, userID uint, jobs []sources.Job, se
 		if keep != nil && !keep(sj, site) {
 			continue
 		}
-		ok, err := s.storeOne(ctx, userID, sj, site, searchQueryID)
+		j, err := s.storeOne(ctx, userID, sj, site, origin)
 		if err != nil {
 			return created, err
 		}
-		if ok {
-			created++
+		if j != nil {
+			created = append(created, *j)
 		}
 	}
 	return created, nil
 }
 
-func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, site string, searchQueryID *uint) (bool, error) {
+func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, site string, origin Origin) (*models.Job, error) {
 	key := DedupeKey(sj.Company, sj.Title, sj.Location)
 	opts := toModelOptions(sj.ApplyOptions)
+	route := func(company string, opts []models.ApplyOption) (string, string, string) {
+		if origin.WatchID != nil && len(opts) > 0 && ats.CanAutoApply(opts[0].ATS) {
+			return opts[0].Link, opts[0].ATS, models.ApplyRouteAuto
+		}
+		return Route(company, opts)
+	}
 
 	var existing models.Job
 	err := s.DB.WithContext(ctx).Where("user_id = ? AND dedupe_key = ?", userID, key).First(&existing).Error
@@ -74,6 +98,7 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sit
 		merged, changed := mergeOptions(existing.ApplyOptions, opts)
 		if existing.Description == "" && sj.Description != "" {
 			existing.Description = sj.Description
+			existing.VisaPosting, existing.VisaQuote = visa.Scan(sj.Description)
 			changed = true
 		}
 		if existing.WorkSite == "" && site != "" {
@@ -84,21 +109,26 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sit
 			existing.SalaryMin, existing.SalaryMax, existing.SalaryPeriod = sj.SalaryMin, sj.SalaryMax, sj.SalaryPeriod
 			changed = true
 		}
+		if existing.WatchID == nil && origin.WatchID != nil {
+			existing.WatchID = origin.WatchID
+			changed = true
+		}
 		if !changed {
-			return false, nil
+			return nil, nil
 		}
 		existing.ApplyOptions = merged
 		// Re-route only jobs the user hasn't acted on.
 		if existing.Status == models.JobStatusNew {
-			existing.ApplyLink, existing.ApplyATS, existing.ApplyRoute = Route(existing.Company, merged)
+			existing.ApplyLink, existing.ApplyATS, existing.ApplyRoute = route(existing.Company, merged)
 		}
-		return false, s.DB.WithContext(ctx).Save(&existing).Error
+		return nil, s.DB.WithContext(ctx).Save(&existing).Error
 	case errors.Is(err, gorm.ErrRecordNotFound):
 	default:
-		return false, err
+		return nil, err
 	}
 
-	link, atsName, route := Route(sj.Company, opts)
+	link, atsName, rt := route(sj.Company, opts)
+	visaSignal, visaQuote := visa.Scan(sj.Description)
 	j := models.Job{
 		UserID:         userID,
 		DedupeKey:      key,
@@ -123,16 +153,40 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sit
 		PostedAt:       sj.PostedAt,
 		ApplyLink:      link,
 		ApplyATS:       atsName,
-		ApplyRoute:     route,
+		ApplyRoute:     rt,
 		ApplyOptions:   opts,
 		Highlights:     datatypes.JSONMap(sj.Highlights),
 		Status:         models.JobStatusNew,
-		SearchQueryID:  searchQueryID,
+		SearchQueryID:  origin.SearchQueryID,
+		WatchID:        origin.WatchID,
+		CompanyKey:     visa.Key(sj.Company),
+		VisaPosting:    visaSignal,
+		VisaQuote:      visaQuote,
 	}
 	if err := s.DB.WithContext(ctx).Create(&j).Error; err != nil {
-		return false, err
+		return nil, err
 	}
-	return true, nil
+	return &j, nil
+}
+
+// BackfillVisa sets the company key and visa signal on jobs stored before
+// they existed.
+func BackfillVisa(ctx context.Context, db *gorm.DB) error {
+	var jobs []models.Job
+	return db.WithContext(ctx).Select("id", "company", "description").
+		Where("company_key = ''").
+		FindInBatches(&jobs, 200, func(tx *gorm.DB, _ int) error {
+			for _, j := range jobs {
+				sig, quote := visa.Scan(j.Description)
+				err := tx.Model(&models.Job{}).Where("id = ?", j.ID).Updates(map[string]any{
+					"company_key": visa.Key(j.Company), "visa_posting": sig, "visa_quote": quote,
+				}).Error
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		}).Error
 }
 
 // StartRun records a new fetch run for a user and runs it in the background.
@@ -240,14 +294,14 @@ func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 		run.Found += len(res.Jobs)
 		id := q.ID
 		kept := 0
-		n, err := s.store(ctx, run.UserID, res.Jobs, &id, func(j sources.Job, site string) bool {
+		created, err := s.store(ctx, run.UserID, res.Jobs, Origin{SearchQueryID: &id}, func(j sources.Job, site string) bool {
 			ok := Matches(q, j, site)
 			if ok {
 				kept++
 			}
 			return ok
 		})
-		run.Created += n
+		run.Created += len(created)
 		run.Filtered += countValid(res.Jobs) - kept
 		if err != nil {
 			fail("store jsearch %q: %v", q.Query, err)

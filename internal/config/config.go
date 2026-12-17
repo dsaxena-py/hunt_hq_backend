@@ -38,6 +38,14 @@ type Config struct {
 	GreenhouseBaseURL string // override for testing
 	PrepareMaxPerRun  int    // applications prepared per batch (cost control)
 	AutoPrepare       bool   // prepare new auto-apply jobs after the daily fetch
+	// WatchInterval is how often watched companies' boards are checked; 0 turns it off.
+	WatchInterval time.Duration
+	// BoardsBaseURL points the Greenhouse, Lever and Ashby board readers at a
+	// stand-in server (tests only).
+	BoardsBaseURL string
+	// ReportSchedule is a cron expression, in FetchTimezone, for the weekly
+	// report alert. Empty turns it off.
+	ReportSchedule string
 
 	// AdminEmails can approve or decline trial extension requests
 	// (ADMIN_EMAILS, comma-separated).
@@ -102,6 +110,9 @@ func Load() (*Config, error) {
 		GreenhouseBaseURL: os.Getenv("GREENHOUSE_BASE_URL"),
 		PrepareMaxPerRun:  getEnvInt("PREPARE_MAX_PER_RUN", 25),
 		AutoPrepare:       getEnvBool("AUTO_PREPARE", true),
+		WatchInterval:     getEnvDuration("WATCH_INTERVAL", 20*time.Minute),
+		BoardsBaseURL:     os.Getenv("BOARDS_BASE_URL"),
+		ReportSchedule:    getEnvAllowEmpty("REPORT_SCHEDULE", "41 8 * * 1"),
 		AdminEmails:       emailList(os.Getenv("ADMIN_EMAILS")),
 		DB: DBConfig{
 			URL:                  os.Getenv("DATABASE_URL"),

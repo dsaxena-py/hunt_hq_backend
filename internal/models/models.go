@@ -15,5 +15,9 @@ func All() []any {
 		&Application{},
 		&ResumeReview{},
 		&TrialExtensionRequest{},
+		&SponsorEmployer{},
+		&WatchedCompany{},
+		&Alert{},
+		&InterviewPrep{},
 	}
 }

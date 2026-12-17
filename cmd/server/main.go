@@ -16,11 +16,15 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/config"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/database"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/interview"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/report"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/router"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/scheduler"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/boards"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/jsearch"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/workday"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/watch"
 	"github.com/gin-gonic/gin"
 )
 
@@ -47,6 +51,9 @@ func main() {
 	if err := ingest.BackfillWorkSite(context.Background(), db); err != nil {
 		log.Printf("backfill work site: %v", err)
 	}
+	if err := ingest.BackfillVisa(context.Background(), db); err != nil {
+		log.Printf("backfill visa: %v", err)
+	}
 
 	svc := &ingest.Service{
 		DB:                db,
@@ -69,9 +76,11 @@ func main() {
 		MaxPerRun:         cfg.PrepareMaxPerRun,
 	}
 	resumes := &resume.Service{DB: db}
+	interviews := &interview.Service{DB: db}
 	if cfg.AnthropicAPIKey != "" {
 		prep.Writer = apply.NewClaudeWriter(cfg.AnthropicAPIKey, cfg.ClaudeModel)
 		resumes.AI = resume.ClaudeAI{Client: claude.New(cfg.AnthropicAPIKey, cfg.ClaudeModel)}
+		interviews.AI = interview.ClaudeAI{Client: claude.New(cfg.AnthropicAPIKey, cfg.ClaudeModel)}
 	} else {
 		log.Println("note: ANTHROPIC_API_KEY is not set; applications get profile answers only (no cover letters), and resumes aren't read or tailored")
 	}
@@ -80,6 +89,38 @@ func main() {
 	}
 	if cfg.AutoPrepare {
 		svc.AfterScheduledFetch = prep.PrepareNew
+	}
+
+	loc, err := time.LoadLocation(cfg.FetchTimezone)
+	if err != nil {
+		log.Fatalf("FETCH_TIMEZONE %q: %v", cfg.FetchTimezone, err)
+	}
+	brd := boards.New()
+	if cfg.BoardsBaseURL != "" {
+		brd.WithBaseURL(cfg.BoardsBaseURL)
+	}
+	watcher := &watch.Service{DB: db, Boards: brd, Ingest: svc}
+	if cfg.AutoPrepare {
+		watcher.AfterNew = func(userID uint, jobIDs []uint) {
+			if _, err := prep.Start(userID, jobIDs); err != nil {
+				log.Printf("prepare watched jobs for user %d: %v", userID, err)
+			}
+		}
+	}
+	rootCtx, cancelRoot := context.WithCancel(context.Background())
+	defer cancelRoot()
+	if cfg.WatchInterval > 0 {
+		go watcher.Loop(rootCtx, cfg.WatchInterval)
+		log.Printf("checking watched companies every %s", cfg.WatchInterval)
+	}
+	if cfg.ReportSchedule != "" {
+		cr, err := scheduler.Weekly(cfg.ReportSchedule, cfg.FetchTimezone, func(ctx context.Context, loc *time.Location) {
+			report.SendWeekly(ctx, db, loc)
+		})
+		if err != nil {
+			log.Fatalf("scheduler: %v", err)
+		}
+		defer cr.Stop()
 	}
 
 	authSvc := &auth.Service{DB: db}
@@ -101,8 +142,11 @@ func main() {
 	}
 
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           router.New(router.Deps{DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, SignupsEnabled: cfg.SignupsEnabled, AdminEmails: cfg.AdminEmails}),
+		Addr: ":" + cfg.Port,
+		Handler: router.New(router.Deps{
+			DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews,
+			SignupsEnabled: cfg.SignupsEnabled, AdminEmails: cfg.AdminEmails, Loc: loc,
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -29,6 +29,10 @@ func Migrate(db *gorm.DB) error {
 		"UPDATE search_queries SET role = query WHERE role = ''",
 		"UPDATE search_queries SET work_site = 'remote' WHERE remote_only AND work_site = 'any'",
 		// Accounts made before the free trial existed start theirs now.
+		// Applied jobs from before applied_at existed: when it was sent, or last changed.
+		`UPDATE jobs SET applied_at = COALESCE(
+			(SELECT a.submitted_at FROM applications a WHERE a.job_id = jobs.id AND a.user_id = jobs.user_id),
+			jobs.updated_at) WHERE status = 'applied' AND applied_at IS NULL`,
 		fmt.Sprintf("UPDATE users SET trial_ends_at = now() + interval '%d days' WHERE trial_ends_at IS NULL", models.TrialDays),
 	} {
 		if err := db.Exec(stmt).Error; err != nil {

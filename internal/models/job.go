@@ -73,7 +73,50 @@ type Job struct {
 
 	Status        string `gorm:"index;not null;default:new" json:"status"`
 	SearchQueryID *uint  `gorm:"index" json:"search_query_id,omitempty"`
+	// WatchID is the watched company whose board this job was found on.
+	WatchID *uint `gorm:"index" json:"watch_id,omitempty"`
+
+	// CompanyKey is the employer's normalized name (visa.Key), used to look
+	// up its visa filing history.
+	CompanyKey string `gorm:"index;not null;default:''" json:"-"`
+	// VisaPosting is what the posting says about visa sponsorship (yes, no,
+	// or empty when it says nothing), and VisaQuote the sentence that says it.
+	VisaPosting string `gorm:"not null;default:''" json:"visa_posting"`
+	VisaQuote   string `gorm:"not null;default:''" json:"visa_quote,omitempty"`
+	// Sponsor is the employer's H-1B filing history, filled in by handlers.
+	Sponsor *SponsorEmployer `gorm:"-" json:"sponsor,omitempty"`
+
+	// AppliedAt is when the job was marked applied (by the user or the extension).
+	AppliedAt *time.Time `gorm:"index" json:"applied_at,omitempty"`
+	// Outcome is what happened after applying: replied, interview, offer,
+	// rejected, or empty while waiting.
+	Outcome   string     `gorm:"not null;default:''" json:"outcome"`
+	OutcomeAt *time.Time `gorm:"index" json:"outcome_at,omitempty"`
 }
+
+// Outcomes after applying.
+const (
+	OutcomeNone      = ""
+	OutcomeReplied   = "replied"
+	OutcomeInterview = "interview"
+	OutcomeOffer     = "offer"
+	OutcomeRejected  = "rejected"
+)
+
+// ValidOutcome reports whether o is a known outcome (empty included).
+func ValidOutcome(o string) bool {
+	switch o {
+	case OutcomeNone, OutcomeReplied, OutcomeInterview, OutcomeOffer, OutcomeRejected:
+		return true
+	}
+	return false
+}
+
+// Visa signals in a posting.
+const (
+	VisaYes = "yes"
+	VisaNo  = "no"
+)
 
 type ApplyOption struct {
 	Publisher string `json:"publisher"`

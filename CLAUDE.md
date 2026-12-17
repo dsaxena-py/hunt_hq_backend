@@ -24,6 +24,10 @@ Go API for Hunt HQ, built with Gin and Gorm on PostgreSQL (hosted on Supabase). 
 - Gorm `datatypes.JSONType` columns need `not null;default:'{}'`: scanning NULL fails.
 - Free trial (`models.TrialDays`, `User.TrialAt`): routes that fetch jobs, call Claude or send applications go through `requireTrial` (402 `trial_ended`), and the scheduler skips users whose trial has ended. Put new paid routes behind it too. Extension requests: `internal/handlers/trial.go`; admins come from `ADMIN_EMAILS`. Keep the frontend's Terms (`src/lib/legal.ts`) in step with the trial's length and rules.
 - Search filters (`internal/ingest/filter.go`): work site and salary are filtered after fetching; jobs with unknown work site or no salary are kept (unless `salary_required`).
+- Visa (`internal/visa/`): `Scan` checks "no sponsorship" patterns before "yes" ones; `Key` normalizes employer names for matching DOL LCA data (`sponsor_employers`, loaded with `cmd/import-lca`). Cut quotes on rune boundaries: Postgres rejects invalid UTF-8.
+- Watchlist (`internal/watch/`, `internal/sources/boards/`): each board is fetched once per check for all its watchers; the first check of a watch only seeds (no alerts). Jobs it stores carry `watch_id`. Tests use `BOARDS_BASE_URL` and fixtures.
+- Interview prep (`internal/interview/`): stories must cite a real resume entry (`E0`, `P0`, ...); `Sanitize` drops the rest and returns empty slices, never null.
+- Outcomes and report (`internal/report/`): `applied_at` and `outcome_at` drive the report; set `applied_at` wherever a job becomes applied. Report weeks are in `FETCH_TIMEZONE`.
 - This cloud session can't reach api.openwebninja.com or myworkdayjobs.com; test with the fixtures in `internal/sources/*/testdata` and `JSEARCH_BASE_URL` pointed at a stand-in server.
 
 ## Database

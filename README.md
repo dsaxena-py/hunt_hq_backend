@@ -137,6 +137,30 @@ Applications are sent by the Hunt HQ browser extension (in the frontend repo), i
 
 The extension has its own token (`sessions.kind = extension`, 180 days, one per user) that only works on `/api/v1/ext/*`; web session tokens don't work there, and the extension token doesn't work anywhere else.
 
+## Visa sponsorship
+
+Every job gets a sponsorship signal from its posting: `visa_posting` is `no` when the posting says it can't sponsor (or needs US citizenship or a clearance), `yes` when it offers sponsorship, else empty; `visa_quote` is the sentence it came from.
+
+Jobs also carry the employer's H-1B history (`sponsor`) from the US Department of Labor's public LCA disclosure data: certified H-1B filings in a fiscal year and the most common job titles. Download the yearly LCA files (`.xlsx`) from the DOL's Foreign Labor Certification performance data page and import them:
+
+```bash
+go run ./cmd/import-lca -year FY2025 LCA_Disclosure_Data_FY2025_Q1.xlsx LCA_Disclosure_Data_FY2025_Q2.xlsx
+```
+
+It reads `.xlsx` or `.csv`, counts certified H-1B rows per employer and replaces that employer's data. Employer names are matched loosely (case, punctuation and suffixes like Inc, LLC or Corp are ignored), so a few employers that file under another legal name won't match. `GET /visa-data` says whether data is loaded. `GET /jobs?visa=likely` keeps jobs whose posting offers sponsorship or whose employer filed H-1Bs (and whose posting doesn't rule it out); `visa=open` hides postings that rule it out.
+
+## Watchlist and alerts
+
+Users can watch up to 25 companies by their Greenhouse, Lever or Ashby job board (`POST /watchlist` with the board link). The boards' public APIs are checked every `WATCH_INTERVAL` (default 20 minutes; `0` turns it off), once per board however many users watch it. Openings whose title matches the watch's keywords (or, if empty, the user's search roles and target titles) and location are stored like fetched jobs. The first check only records what's open; later checks create an alert per new job (`GET /alerts`, `POST /alerts/read`), and with `AUTO_PREPARE=true` the application is prepared straight away. `POST /watchlist/:id/check` checks one now.
+
+## Interview prep
+
+`POST /jobs/:id/interview-prep` asks Claude for a prep pack in the background: what the role will assess, likely questions by category, practice stories in STAR form, questions to ask and a checklist. Stories come only from the resume: each must name the resume entry it came from, stories that don't are dropped, and missing details (numbers, outcomes) are listed as gaps for the user to fill instead of being invented. `GET` returns the pack and whether it's still being written. Cost: roughly $0.05 to $0.10 per pack.
+
+## Outcomes and the weekly report
+
+Applied jobs can record what happened (`PATCH /jobs/:id` with `outcome`: `replied`, `interview`, `offer`, `rejected`, or empty). `GET /report?weeks_ago=0` returns a week's numbers (new jobs, applications, replies, interviews, by day, against the week before), the all-time funnel, which searches and watched companies lead to replies, uploaded vs tailored resume, and applications waiting 10+ days without a reply. Every week (`REPORT_SCHEDULE`, default Monday 8:41 in `FETCH_TIMEZONE`) each active user gets an alert that the report is ready.
+
 ## Layout
 
 ```
@@ -145,6 +169,10 @@ internal/config/     env-based configuration
 internal/database/   Postgres connection, pool settings, migrations
 internal/auth/       accounts: password hashing, sessions, sign-in rate limits
 internal/claude/     Claude API client (structured JSON output, resume blocks)
+internal/interview/  interview prep packs
+internal/report/     weekly report numbers and alerts
+internal/visa/       sponsorship signals and DOL LCA import (cmd/import-lca)
+internal/watch/      watchlist checks and new-job alerts
 internal/resume/     reading resumes, resume checks, tailoring, PDF output
 internal/docx/       text from DOCX files
 internal/ats/        recognizes Greenhouse, Lever, Ashby, Workday, ... from apply links
@@ -152,8 +180,8 @@ internal/handlers/   HTTP handlers
 internal/ingest/     stores jobs, merges duplicates, picks apply links, runs fetches
 internal/models/     Gorm models (register them in models.All for AutoMigrate)
 internal/router/     Gin routes and API token check
-internal/scheduler/  daily fetch schedule
-internal/sources/    JSearch and Workday fetchers
+internal/scheduler/  daily fetch and weekly report schedules
+internal/sources/    JSearch, Workday and job board (Greenhouse, Lever, Ashby) fetchers
 ```
 
 ## Configuration
