@@ -161,6 +161,16 @@ Users can watch up to 25 companies by their Greenhouse, Lever or Ashby job board
 
 Applied jobs can record what happened (`PATCH /jobs/:id` with `outcome`: `replied`, `interview`, `offer`, `rejected`, or empty). `GET /report?weeks_ago=0` returns a week's numbers (new jobs, applications, replies, interviews, by day, against the week before), the all-time funnel, which searches and watched companies lead to replies, uploaded vs tailored resume, and applications waiting 10+ days without a reply. Every week (`REPORT_SCHEDULE`, default Monday 8:41 in `FETCH_TIMEZONE`) each active user gets an alert that the report is ready.
 
+## Deploying to Heroku
+
+The repo is ready for Heroku's Go buildpack: `go.mod` tells it to build `cmd/server` (and `cmd/import-lca`), and the `Procfile` runs `bin/server`.
+
+- Use a **Basic** dyno or higher. Eco dynos sleep after 30 minutes without traffic, and the daily fetch, watchlist checks and weekly report run inside the web process.
+- Run **one** web dyno. A second one would run the scheduled work twice.
+- Don't add the Heroku Postgres add-on: it replaces `DATABASE_URL`. Point `DATABASE_URL` at Supabase's session pooler (port 5432, `sslmode=require`).
+- Set `APP_ENV=production`, plus the keys from `.env.example`. Keep `DB_MAX_OPEN_CONNS` below the Supabase pool size (for example 10), so there is room for other connections.
+- Heroku restarts dynos about once a day; the server shuts down cleanly on `SIGTERM`.
+
 ## Layout
 
 ```
