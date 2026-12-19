@@ -204,7 +204,7 @@ func DigestEmail(appURL, to, firstName string, jobs []JobRow, total int, unsubsc
 		Jobs:        jobs,
 		More:        more,
 		Button:      &button{Label: "Open your board", URL: board},
-		Footer:      "You’re getting this daily email because you have searches on Hunt HQ. You can turn it off on your profile, or unsubscribe below.",
+		Footer:      "You’re getting this daily email because you have searches on Hunt HQ. You can turn it off on the Searches page in Hunt HQ, or unsubscribe below.",
 		Unsubscribe: unsubscribe,
 	}
 	html, err := e.render()
