@@ -545,7 +545,8 @@ func (s *Service) DeleteOldPostings(ctx context.Context) (int64, error) {
 
 // MatchNow fills a user's board from the pool for one saved search, right
 // after it's saved. A search nobody has run before gets one JSearch request
-// from the daily reserve first, if any is left.
+// from the daily reserve first, if any is left: up to newSearchPages
+// pages, so a new board starts with more than one page of jobs.
 func (s *Service) MatchNow(userID, searchID uint) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -565,8 +566,8 @@ func (s *Service) MatchNow(userID, searchID uint) {
 	var errs []string
 	if pq, err := s.queryFor(ctx, KeyFor(q)); err != nil {
 		errs = append(errs, err.Error())
-	} else if pq.LastRunAt == nil && plan.Tier != plans.Free && s.reserveLeft(ctx) {
-		if _, _, err := s.fetchQuery(ctx, pq, 1, true); err != nil {
+	} else if left := s.reserveLeft(ctx); pq.LastRunAt == nil && plan.Tier != plans.Free && left > 0 {
+		if _, _, err := s.fetchQuery(ctx, pq, min(left, newSearchPages), true); err != nil {
 			errs = append(errs, fmt.Sprintf("jsearch %q: %v", pq.Key, err))
 		}
 	}
@@ -581,15 +582,21 @@ func (s *Service) MatchNow(userID, searchID uint) {
 	}
 }
 
-func (s *Service) reserveLeft(ctx context.Context) bool {
+// newSearchPages is the most JSearch pages a brand-new search gets from the
+// reserve when it is saved.
+const newSearchPages = 3
+
+// reserveLeft is how many reserve requests can still be spent today.
+func (s *Service) reserveLeft(ctx context.Context) int {
 	today, reserve, month, err := s.usage(ctx)
 	if err != nil {
-		return false
+		return 0
 	}
-	if s.Budget.Monthly > 0 && month >= s.Budget.Monthly {
-		return false
+	left := min(s.Budget.Reserve-reserve, s.Budget.Daily-today)
+	if s.Budget.Monthly > 0 {
+		left = min(left, s.Budget.Monthly-month)
 	}
-	return reserve < s.Budget.Reserve && today < s.Budget.Daily
+	return max(left, 0)
 }
 
 func (s *Service) finish(run *models.FetchRun, errs []string) {

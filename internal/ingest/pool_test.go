@@ -174,7 +174,8 @@ func TestPoolRun(t *testing.T) {
 	if len(api.reqs) != 3 || count(d) != 20 {
 		t.Errorf("shared search: %d requests, d has %d jobs", len(api.reqs), count(d))
 	}
-	// A brand-new search gets one request from the reserve.
+	// A brand-new search gets up to three pages from the reserve; Tulsa has
+	// one short page, so it stops after one request.
 	q2 := models.SearchQuery{UserID: d, Role: "Product Designer", Location: "Tulsa, OK", Country: "us", WorkSite: "any", Query: "x", DatePosted: "week", NumPages: 1, Enabled: true}
 	must(db.Create(&q2).Error)
 	s.MatchNow(d, q2.ID)
