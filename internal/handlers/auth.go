@@ -2,11 +2,13 @@ package handlers
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/mail"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/gin-gonic/gin"
 )
@@ -17,6 +19,9 @@ type AuthHandler struct {
 	SignInIPLimiter    *auth.Limiter // sign-in attempts per client IP
 	SignInEmailLimiter *auth.Limiter // sign-in attempts per email
 	SignUpLimiter      *auth.Limiter // sign-ups per client IP
+
+	Mail   mail.Sender // sends the welcome email; nil sends none
+	AppURL string
 }
 
 type sessionResponse struct {
@@ -64,6 +69,13 @@ func (h *AuthHandler) SignUp(c *gin.Context) {
 	case err != nil:
 		dbError(c, err)
 	default:
+		if user.TrialEndsAt != nil {
+			if msg, err := mail.WelcomeEmail(h.AppURL, user.Email, req.FirstName, models.TrialDays, *user.TrialEndsAt); err != nil {
+				log.Printf("welcome email for user %d: %v", user.ID, err)
+			} else {
+				sendLater(h.Mail, msg, "welcome", user.ID)
+			}
+		}
 		c.JSON(http.StatusCreated, sessionResponse{Token: token, ExpiresAt: expires, User: user})
 	}
 }

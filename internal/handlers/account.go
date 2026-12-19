@@ -3,8 +3,6 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
-	"html"
 	"log"
 	"net/http"
 	"net/url"
@@ -63,51 +61,41 @@ func (h *AccountHandler) ForgotPassword(c *gin.Context) {
 		return
 	}
 	if token != "" {
-		msg := h.resetEmail(c.Request.Context(), user, token)
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if err := h.Mail.Send(ctx, msg); err != nil {
-				log.Printf("password reset email for user %d: %v", user.ID, err)
-			}
-		}()
+		msg, err := h.resetEmail(c.Request.Context(), user, token)
+		if err != nil {
+			dbError(c, err)
+			return
+		}
+		sendLater(h.Mail, msg, "password reset", user.ID)
 	}
 	accepted()
 }
 
-func (h *AccountHandler) resetEmail(ctx context.Context, user *models.User, token string) mail.Message {
+func (h *AccountHandler) resetEmail(ctx context.Context, user *models.User, token string) (mail.Message, error) {
 	link := h.AppURL + "/reset-password?token=" + url.QueryEscape(token)
+	return mail.ResetEmail(h.AppURL, user.Email, firstName(ctx, h.Auth, user.ID), link, auth.ResetTTL)
+}
+
+// firstName is the name the user gave, for greetings ("" if none).
+func firstName(ctx context.Context, a *auth.Service, userID uint) string {
 	var p models.Profile
-	h.Auth.DB.WithContext(ctx).Select("first_name").Where("user_id = ?", user.ID).First(&p)
-	hi := "Hi,"
-	if p.FirstName != "" {
-		hi = "Hi " + p.FirstName + ","
+	a.DB.WithContext(ctx).Select("first_name").Where("user_id = ?", userID).First(&p)
+	return p.FirstName
+}
+
+// sendLater sends an email in the background, so a slow mail server never
+// holds up the request. Failures are logged without the message's links.
+func sendLater(sender mail.Sender, msg mail.Message, what string, userID uint) {
+	if sender == nil {
+		return
 	}
-	mins := strconv.Itoa(int(auth.ResetTTL / time.Minute))
-	text := fmt.Sprintf(`%s
-
-Someone asked to reset the password for your Hunt HQ account. To choose a new one, open this link within %s minutes:
-
-%s
-
-Setting a new password signs you out everywhere, the browser extension included.
-
-If you didn't ask for this, ignore this email: your password stays the same.
-
-Hunt HQ
-`, hi, mins, link)
-	esc := html.EscapeString
-	htmlBody := fmt.Sprintf(`<!doctype html>
-<html><body style="margin:0;padding:24px;background:#f6f3ee;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#292524">
-<div style="max-width:480px;margin:0 auto;background:#fffdf9;border:1px solid #e7e2da;border-radius:16px;padding:32px">
-<p style="margin:0 0 24px;font-family:Georgia,serif;font-size:22px">Hunt HQ</p>
-<p style="margin:0 0 16px">%s</p>
-<p style="margin:0 0 24px;line-height:1.5">Someone asked to reset the password for your Hunt HQ account. To choose a new one, use this button within %s minutes.</p>
-<p style="margin:0 0 24px"><a href="%s" style="display:inline-block;background:#292524;color:#fffdf9;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600">Choose a new password</a></p>
-<p style="margin:0 0 16px;font-size:13px;line-height:1.5;color:#78716c">Setting a new password signs you out everywhere, the browser extension included. If you didn't ask for this, ignore this email: your password stays the same.</p>
-<p style="margin:0;font-size:12px;color:#a8a29e;word-break:break-all">Button not working? Paste this into your browser: %s</p>
-</div></body></html>`, esc(hi), mins, esc(link), esc(link))
-	return mail.Message{To: user.Email, Subject: "Reset your Hunt HQ password", Text: text, HTML: htmlBody}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := sender.Send(ctx, msg); err != nil {
+			log.Printf("%s email for user %d: %v", what, userID, err)
+		}
+	}()
 }
 
 type tokenRequest struct {

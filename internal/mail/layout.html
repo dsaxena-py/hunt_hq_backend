@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>{{.Subject}}</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; padding: 0; -webkit-text-size-adjust: 100%; }
+  a { color: #1f1c19; }
+  @media (max-width: 620px) {
+    .px { padding-left: 24px !important; padding-right: 24px !important; }
+    .title { font-size: 32px !important; }
+    .fact { display: block !important; width: auto !important; padding-left: 0 !important; padding-bottom: 8px !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background:#f3f0eb;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#f3f0eb;">{{.Preheader}}&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f0eb;">
+<tr><td align="center" style="padding:32px 12px 40px;">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
+
+<tr><td style="padding:0 8px 20px;">
+  <a href="{{.SiteURL}}" style="text-decoration:none;color:#1f1c19;">
+    <img src="{{.Asset "logo.png"}}" width="32" height="32" alt="" style="display:inline-block;vertical-align:middle;border:0;border-radius:9px;">
+    <span style="display:inline-block;vertical-align:middle;margin-left:10px;font-family:'Instrument Serif',Georgia,'Times New Roman',serif;font-size:24px;line-height:32px;color:#1f1c19;">Hunt HQ</span>
+  </a>
+</td></tr>
+
+<tr><td style="background:#fffdfa;border:1px solid #e6e1d9;border-radius:24px;overflow:hidden;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr><td style="padding:0;line-height:0;font-size:0;border-radius:24px 24px 0 0;overflow:hidden;">
+    <img src="{{.Asset .Hero}}" width="598" alt="{{.HeroAlt}}" style="display:block;width:100%;max-width:598px;height:auto;border:0;border-radius:23px 23px 0 0;">
+  </td></tr>
+
+  <tr><td class="px" style="padding:36px 44px 8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;">
+    <p style="margin:0 0 10px;font-size:12px;line-height:16px;letter-spacing:0.14em;text-transform:uppercase;font-weight:600;color:#a86d45;">{{.Eyebrow}}</p>
+    <h1 class="title" style="margin:0 0 22px;font-family:'Instrument Serif',Georgia,'Times New Roman',serif;font-weight:400;font-size:40px;line-height:1.08;color:#1f1c19;">{{.Title}} <em style="font-style:italic;color:#49433c;">{{.TitleAccent}}</em></h1>
+    <p style="margin:0 0 14px;font-size:16px;line-height:1.6;color:#2f2b27;">{{.Greeting}}</p>
+    {{range .Paragraphs}}<p style="margin:0 0 14px;font-size:16px;line-height:1.6;color:#49433c;">{{.}}</p>{{end}}
+  </td></tr>
+
+  {{if .Facts}}
+  <tr><td class="px" style="padding:6px 44px 4px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+    {{range $i, $f := .Facts}}
+      <td class="fact" width="33%" valign="top" style="{{if $i}}padding-left:8px;{{end}}">
+        <div style="background:#faf8f5;border:1px solid #e6e1d9;border-radius:14px;padding:12px 14px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;">
+          <div style="font-size:11px;line-height:14px;letter-spacing:0.08em;text-transform:uppercase;color:#827a6f;">{{$f.Label}}</div>
+          <div style="margin-top:4px;font-family:'Instrument Serif',Georgia,serif;font-size:22px;line-height:26px;color:#1f1c19;">{{$f.Value}}</div>
+        </div>
+      </td>
+    {{end}}
+    </tr></table>
+  </td></tr>
+  {{end}}
+
+  {{with .Button}}
+  <tr><td class="px" style="padding:20px 44px 30px;">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td align="center" bgcolor="#1f1c19" style="border-radius:999px;">
+        <a href="{{.URL}}" style="display:inline-block;padding:15px 30px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;line-height:18px;font-weight:600;color:#faf8f5;text-decoration:none;border-radius:999px;">{{.Label}}&nbsp;&nbsp;&rarr;</a>
+      </td>
+    </tr></table>
+  </td></tr>
+  {{end}}
+
+  {{if .Steps}}
+  <tr><td class="px" style="padding:4px 44px 10px;">
+    <div style="border-top:1px solid #efeae3;padding-top:26px;"></div>
+    <h2 style="margin:0 0 6px;font-family:'Instrument Serif',Georgia,'Times New Roman',serif;font-weight:400;font-size:26px;line-height:1.2;color:#1f1c19;">{{.StepsTitle}}</h2>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    {{range $i, $s := .Steps}}
+      <tr>
+        <td width="56" valign="top" style="padding:16px 16px 16px 0;"><img src="{{$.Asset $s.Icon}}" width="48" height="48" alt="" style="display:block;border:0;"></td>
+        <td valign="top" style="padding:16px 0;{{if $i}}border-top:1px dashed #e6e1d9;{{end}}font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;">
+          <div style="font-size:11px;line-height:14px;letter-spacing:0.12em;text-transform:uppercase;font-weight:600;color:#bf845b;">Step {{inc $i}}</div>
+          <div style="margin-top:3px;font-size:16px;line-height:22px;font-weight:600;color:#1f1c19;">{{$s.Title}}</div>
+          <div style="margin-top:3px;font-size:14px;line-height:1.55;color:#625b52;">{{$s.Text}}</div>
+        </td>
+      </tr>
+    {{end}}
+    </table>
+  </td></tr>
+  {{end}}
+
+  {{if .Note}}
+  <tr><td class="px" style="padding:6px 44px 30px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f1f4ef;border-radius:16px;"><tr>
+      <td width="40" valign="top" style="padding:16px 0 16px 16px;"><img src="{{.Asset "note-shield.png"}}" width="36" height="36" alt="" style="display:block;border:0;"></td>
+      <td valign="middle" style="padding:16px 18px 16px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.55;color:#43543e;">{{.Note}}</td>
+    </tr></table>
+  </td></tr>
+  {{end}}
+
+  {{if .FallbackURL}}
+  <tr><td class="px" style="padding:0 44px 34px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#a9a196;">
+    Button not working? Paste this link into your browser:<br>
+    <a href="{{.FallbackURL}}" style="color:#827a6f;word-break:break-all;">{{.FallbackURL}}</a>
+  </td></tr>
+  {{end}}
+</table>
+</td></tr>
+
+<tr><td align="center" style="padding:24px 24px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#827a6f;">
+  <p style="margin:0 0 8px;">{{.Footer}}</p>
+  <p style="margin:0;">
+    <a href="{{.SiteURL}}" style="color:#827a6f;text-decoration:underline;">hunthq.tech</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="{{.AppURL}}/privacy" style="color:#827a6f;text-decoration:underline;">Privacy</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="{{.AppURL}}/terms" style="color:#827a6f;text-decoration:underline;">Terms</a>
+  </p>
+</td></tr>
+
+</table>
+</td></tr>
+</table>
+</body>
+</html>

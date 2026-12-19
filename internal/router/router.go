@@ -52,6 +52,8 @@ func New(d Deps) *gin.Engine {
 		SignInIPLimiter:    auth.NewLimiter(30, 15*time.Minute),
 		SignInEmailLimiter: auth.NewLimiter(10, 15*time.Minute),
 		SignUpLimiter:      auth.NewLimiter(10, time.Hour),
+		Mail:               d.Mail,
+		AppURL:             d.AppURL,
 	}
 	api.POST("/auth/signup", authH.SignUp)
 	api.POST("/auth/signin", authH.SignIn)
