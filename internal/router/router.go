@@ -8,6 +8,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/handlers"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/interview"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/mail"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/watch"
 	"github.com/gin-gonic/gin"
@@ -24,6 +25,10 @@ type Deps struct {
 	Interview      *interview.Service
 	SignupsEnabled bool
 	AdminEmails    []string
+	// Mail sends password reset emails; AppURL is the dashboard's address
+	// for their links.
+	Mail   mail.Sender
+	AppURL string
 	// Loc is the app's time zone (FETCH_TIMEZONE), for the weekly report.
 	Loc *time.Location
 }
@@ -51,11 +56,25 @@ func New(d Deps) *gin.Engine {
 	api.POST("/auth/signup", authH.SignUp)
 	api.POST("/auth/signin", authH.SignIn)
 
+	account := &handlers.AccountHandler{
+		Auth:               d.Auth,
+		Mail:               d.Mail,
+		AppURL:             d.AppURL,
+		ForgotIPLimiter:    auth.NewLimiter(10, time.Hour),
+		ForgotEmailLimiter: auth.NewLimiter(3, time.Hour),
+		ResetIPLimiter:     auth.NewLimiter(30, 15*time.Minute),
+		DeleteLimiter:      auth.NewLimiter(5, 15*time.Minute),
+	}
+	api.POST("/auth/password/forgot", account.ForgotPassword)
+	api.POST("/auth/password/check", account.CheckReset)
+	api.POST("/auth/password/reset", account.ResetPassword)
+
 	// Everything below needs a signed-in user. Routes with requireTrial are
 	// paused once the free trial ends.
 	priv := api.Group("", requireUser(d.Auth))
 	priv.POST("/auth/signout", authH.SignOut)
 	priv.GET("/auth/me", authH.Me)
+	priv.DELETE("/account", account.DeleteAccount)
 
 	trial := &handlers.TrialHandler{DB: d.DB, Admins: d.AdminEmails}
 	priv.GET("/trial", trial.Get)

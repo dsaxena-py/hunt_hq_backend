@@ -50,6 +50,20 @@ type Config struct {
 	// AdminEmails can approve or decline trial extension requests
 	// (ADMIN_EMAILS, comma-separated).
 	AdminEmails []string
+
+	// AppURL is the dashboard's address, for links in emails (APP_URL).
+	AppURL string
+	// Mail is the SMTP server emails go out through. Without SMTP_HOST,
+	// emails are written to the log in development and dropped in production.
+	Mail MailConfig
+}
+
+type MailConfig struct {
+	Host     string // SMTP_HOST
+	Port     int    // SMTP_PORT: 465 for TLS from the start, otherwise STARTTLS (587)
+	Username string // SMTP_USERNAME
+	Password string // SMTP_PASSWORD
+	From     string // MAIL_FROM, e.g. "Hunt HQ <no-reply@hunthq.tech>"
 }
 
 type DBConfig struct {
@@ -114,6 +128,14 @@ func Load() (*Config, error) {
 		BoardsBaseURL:     os.Getenv("BOARDS_BASE_URL"),
 		ReportSchedule:    getEnvAllowEmpty("REPORT_SCHEDULE", "41 8 * * 1"),
 		AdminEmails:       emailList(os.Getenv("ADMIN_EMAILS")),
+		AppURL:            strings.TrimRight(getEnv("APP_URL", "http://localhost:3000"), "/"),
+		Mail: MailConfig{
+			Host:     os.Getenv("SMTP_HOST"),
+			Port:     getEnvInt("SMTP_PORT", 587),
+			Username: os.Getenv("SMTP_USERNAME"),
+			Password: os.Getenv("SMTP_PASSWORD"),
+			From:     getEnv("MAIL_FROM", "Hunt HQ <no-reply@hunthq.tech>"),
+		},
 		DB: DBConfig{
 			URL:                  os.Getenv("DATABASE_URL"),
 			Host:                 getEnv("DB_HOST", "localhost"),

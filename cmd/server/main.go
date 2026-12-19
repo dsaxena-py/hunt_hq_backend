@@ -17,6 +17,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/database"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/interview"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/mail"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/report"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/router"
@@ -130,6 +131,9 @@ func main() {
 			if err := authSvc.DeleteExpiredSessions(context.Background()); err != nil {
 				log.Printf("delete expired sessions: %v", err)
 			}
+			if err := authSvc.DeleteExpiredResets(context.Background()); err != nil {
+				log.Printf("delete expired password resets: %v", err)
+			}
 		}
 	}()
 
@@ -141,11 +145,20 @@ func main() {
 		defer cr.Stop()
 	}
 
+	var mailer mail.Sender = mail.Log{ShowBody: cfg.Env != "production"}
+	if cfg.Mail.Host != "" {
+		mailer = mail.SMTP{Host: cfg.Mail.Host, Port: cfg.Mail.Port, Username: cfg.Mail.Username,
+			Password: cfg.Mail.Password, From: cfg.Mail.From}
+	} else if cfg.Env == "production" {
+		log.Printf("SMTP_HOST is not set: password reset emails won't be sent")
+	}
+
 	srv := &http.Server{
 		Addr: ":" + cfg.Port,
 		Handler: router.New(router.Deps{
 			DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews,
 			SignupsEnabled: cfg.SignupsEnabled, AdminEmails: cfg.AdminEmails, Loc: loc,
+			Mail: mailer, AppURL: cfg.AppURL,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

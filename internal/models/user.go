@@ -55,6 +55,16 @@ type Session struct {
 	Kind string `gorm:"not null;default:web;index"`
 }
 
+// PasswordReset is a one-time link for setting a new password. Only a hash
+// of the token is stored; the link is emailed to the account's address.
+type PasswordReset struct {
+	ID        uint `gorm:"primaryKey"`
+	CreatedAt time.Time
+	UserID    uint      `gorm:"index;not null"`
+	TokenHash string    `gorm:"uniqueIndex;not null"`
+	ExpiresAt time.Time `gorm:"index;not null"`
+}
+
 const (
 	SessionWeb       = "web"
 	SessionExtension = "extension"

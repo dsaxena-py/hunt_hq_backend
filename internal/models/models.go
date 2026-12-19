@@ -10,6 +10,7 @@ func All() []any {
 		&FetchRun{},
 		&User{},
 		&Session{},
+		&PasswordReset{},
 		&Profile{},
 		&Resume{},
 		&Application{},

@@ -49,11 +49,13 @@ When the trial ends, everything that fetches jobs, calls Claude or sends applica
 
 Users can ask for more time (`GET /trial`, `POST /trial/extension` with an optional `reason`) in the trial's last 3 days or after it ends: one pending request at a time, at most 3 per account. Admins, listed in `ADMIN_EMAILS`, see them at `GET /admin/trial-requests` (`?status=decided` for the last 50 decisions) and answer with `POST /admin/trial-requests/:id` (`{"decision": "approve" | "decline", "days": 1-90, "response": "..."}`). Approving adds the days to the later of the trial's end and now. Admin routes answer 404 to everyone else.
 
-Sign-in is limited to 10 attempts per email and 30 per IP address every 15 minutes. Set `SIGNUPS_ENABLED=false` to stop new accounts.
+Sign-in is limited to 10 attempts per email and 30 per IP address every 15 minutes. Reset emails are limited to 3 per address and 10 per IP address an hour (past the per-address limit the answer is still 202, so it doesn't reveal accounts), and account deletion to 5 tries per account every 15 minutes.
+
+Emails (only password resets for now) go out through any SMTP server, set with `SMTP_HOST`, `SMTP_PORT` (465 for TLS from the start, otherwise STARTTLS), `SMTP_USERNAME`, `SMTP_PASSWORD` and `MAIL_FROM`; links point at `APP_URL`. We use [Resend](https://resend.com): `SMTP_HOST=smtp.resend.com`, `SMTP_PORT=465`, `SMTP_USERNAME=resend`, `SMTP_PASSWORD` = a Resend API key, and `MAIL_FROM` on a domain verified in Resend. Without `SMTP_HOST`, emails are written to the log in development and dropped (with a warning) in production. Set `SIGNUPS_ENABLED=false` to stop new accounts.
 
 ### API
 
-All routes are under `/api/v1`. Everything except sign-up and sign-in needs a session token.
+All routes are under `/api/v1`. Everything except sign-up, sign-in and the password reset routes needs a session token.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -61,6 +63,10 @@ All routes are under `/api/v1`. Everything except sign-up and sign-in needs a se
 | POST | `/auth/signin` | `{"email", "password"}` → `{"token", "expires_at", "user"}` |
 | POST | `/auth/signout` | End this session |
 | GET | `/auth/me` | The signed-in user |
+| POST | `/auth/password/forgot` | `{"email"}` → 202 either way; emails a reset link (`APP_URL/reset-password?token=…`, one hour, single use) if an account has that address |
+| POST | `/auth/password/check` | `{"token"}` → 204, or 410 if the link is invalid, used or expired |
+| POST | `/auth/password/reset` | `{"token", "password"}` → a new session, like sign-in. Signs out every other session, the extension's included |
+| DELETE | `/account` | `{"password"}` → 204. Deletes the user and every row they own; 403 if the password is wrong |
 | GET, PUT | `/profile` | Contact details, personal details (date of birth, citizenship, address), links, work authorization, preferences and voluntary self-identification (PUT replaces all fields). GET also returns `completion`: what auto apply still needs |
 | PUT, GET, DELETE | `/profile/resume` | Upload (multipart `file`, PDF or DOCX up to 5 MB), download or remove the resume. Uploading starts reading it with Claude (`parse_status`: `parsing`, `ready`, `failed`) |
 | POST | `/profile/resume/read` | Read the resume again (after a failure) |
