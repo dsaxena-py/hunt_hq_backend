@@ -26,6 +26,7 @@ type Deps struct {
 	Resume         *resume.Service
 	Watch          *watch.Service
 	Interview      *interview.Service
+	Mock           *interview.MockService
 	SignupsEnabled bool
 	AdminEmails    []string
 	// Mail sends password reset emails; AppURL is the dashboard's address
@@ -194,6 +195,26 @@ func New(d Deps) *gin.Engine {
 	prepH := &handlers.InterviewHandler{DB: d.DB, Interview: d.Interview}
 	priv.GET("/jobs/:id/interview-prep", prepH.Get)
 	priv.POST("/jobs/:id/interview-prep", quota(d.DB, plans.InterviewPrep), prepH.Start)
+
+	mock := d.Mock
+	if mock == nil {
+		mock = &interview.MockService{DB: d.DB}
+	}
+	mockH := &handlers.MockHandler{DB: d.DB, Mock: mock}
+	priv.GET("/jobs/:id/mock-interviews", mockH.List)
+	priv.POST("/jobs/:id/mock-interviews", quota(d.DB, plans.MockInterview), mockH.Start)
+	priv.GET("/mock-interviews/:id", mockH.Get)
+	priv.POST("/mock-interviews/:id/answer", mockH.Answer)
+	priv.DELETE("/mock-interviews/:id", mockH.Delete)
+
+	optH := &handlers.OPTHandler{DB: d.DB}
+	priv.GET("/opt", optH.Get)
+	priv.PUT("/opt", optH.Save)
+	priv.DELETE("/opt", optH.Delete)
+
+	h1b := &handlers.H1BHandler{DB: d.DB}
+	priv.GET("/h1b/employers", h1b.Employers)
+	priv.GET("/h1b/wages", h1b.Wages)
 
 	reportH := &handlers.ReportHandler{DB: d.DB, Loc: d.Loc}
 	priv.GET("/report", reportH.Get)

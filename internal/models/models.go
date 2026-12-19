@@ -33,5 +33,8 @@ func All() []any {
 		&RegionRequest{},
 		&HiddenCompany{},
 		&SavedAnswer{},
+		&OPTPlan{},
+		&H1BWage{},
+		&MockInterview{},
 	}
 }

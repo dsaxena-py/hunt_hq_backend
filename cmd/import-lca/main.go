@@ -1,6 +1,6 @@
-// Command import-lca loads H-1B filing counts per employer from the
+// Command import-lca loads H-1B filing counts and pay per employer from the
 // Department of Labor's LCA disclosure files, so job pages can show an
-// employer's sponsorship history.
+// employer's sponsorship history and what it paid for similar titles.
 //
 //	go run ./cmd/import-lca -year FY2025 LCA_Disclosure_Data_FY2025_Q1.xlsx LCA_Disclosure_Data_FY2025_Q2.xlsx ...
 //

@@ -116,6 +116,15 @@ type Job struct {
 	// NoticeDays is the longest notice period the posting accepts, read
 	// from its text (0: immediate joiners); nil when it doesn't say.
 	NoticeDays *int `json:"notice_days,omitempty"`
+
+	// CapExempt hints that an H-1B for this job may be cap-exempt
+	// (internal/capexempt): posting, university, research or "".
+	// CapExemptQuote is the posting's sentence when it says so.
+	CapExempt      string `gorm:"not null;default:'';index" json:"cap_exempt"`
+	CapExemptQuote string `gorm:"not null;default:''" json:"cap_exempt_quote,omitempty"`
+	// H1BWages: what the employer paid in H-1B filings for similar titles
+	// (job page only; not stored).
+	H1BWages []H1BWage `gorm:"-" json:"h1b_wages,omitempty"`
 }
 
 // ExpiredJob remembers a job deleted for being old, so fetching or a

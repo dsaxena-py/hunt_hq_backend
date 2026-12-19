@@ -52,6 +52,9 @@ func (h *JobsHandler) List(c *gin.Context) {
 	case "open":
 		q = q.Where("visa_posting <> ?", models.VisaNo)
 	}
+	if c.Query("cap_exempt") == "1" {
+		q = q.Where("cap_exempt <> ''")
+	}
 	if o := c.Query("outcome"); o == "any" {
 		q = q.Where("outcome <> ''")
 	} else if o != "" {
@@ -103,6 +106,17 @@ func (h *JobsHandler) Get(c *gin.Context) {
 	if err := visa.Attach(c.Request.Context(), h.DB, one); err != nil {
 		dbError(c, err)
 		return
+	}
+	// H-1B pay only means something for US jobs.
+	if cc := strings.ToUpper(job.Country); cc == "" || cc == "US" {
+		similar, all, err := visa.Wages(c.Request.Context(), h.DB, job.CompanyKey, job.Title, 3)
+		if err != nil {
+			dbError(c, err)
+			return
+		}
+		if all != nil {
+			one[0].H1BWages = append(similar, *all)
+		}
 	}
 	c.JSON(http.StatusOK, one[0])
 }

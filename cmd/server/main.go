@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/apply"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/capexempt"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/companies"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/digest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/followup"
@@ -71,6 +72,7 @@ func main() {
 	if err := india.Backfill(context.Background(), db); err != nil {
 		log.Printf("notice period backfill: %v", err)
 	}
+	capexempt.Backfill(context.Background(), db)
 	go func() {
 		if err := match.Backfill(context.Background(), db); err != nil {
 			log.Printf("backfill match scores: %v", err)
@@ -136,6 +138,7 @@ func main() {
 		log.Println("note: S3_BUCKET is not set; resume files are kept in the database")
 	}
 	interviews := &interview.Service{DB: db}
+	mocks := &interview.MockService{DB: db}
 	if cfg.AnthropicAPIKey != "" {
 		costs := &usage.Recorder{DB: db}
 		writer := apply.NewClaudeWriter(cfg.AnthropicAPIKey, cfg.ClaudeModel)
@@ -148,6 +151,7 @@ func main() {
 		interviewAI := claude.New(cfg.AnthropicAPIKey, cfg.ClaudeModel)
 		interviewAI.Usage = costs
 		interviews.AI = interview.ClaudeAI{Client: interviewAI}
+		mocks.AI = interview.ClaudeAI{Client: interviewAI}
 	} else {
 		log.Println("note: ANTHROPIC_API_KEY is not set; applications get profile answers only (no cover letters), and resumes aren't read or tailored")
 	}
@@ -247,7 +251,7 @@ func main() {
 	srv := &http.Server{
 		Addr: ":" + cfg.Port,
 		Handler: router.New(router.Deps{
-			DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews,
+			DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews, Mock: mocks,
 			SignupsEnabled: cfg.SignupsEnabled, AdminEmails: cfg.AdminEmails, Loc: loc,
 			Mail: mailer, AppURL: cfg.AppURL, Billing: payments,
 		}),

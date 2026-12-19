@@ -129,3 +129,7 @@ func sentence(text string, start, end int) string {
 	}
 	return s
 }
+
+// Sentence returns the sentence around text[start:end], for quoting a
+// posting (at most ~240 characters).
+func Sentence(text string, start, end int) string { return sentence(text, start, end) }

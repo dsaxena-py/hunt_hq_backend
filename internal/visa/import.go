@@ -24,6 +24,8 @@ const (
 	colEmployer = "EMPLOYER_NAME"
 	colTitle    = "JOB_TITLE"
 	colCase     = "CASE_NUMBER"
+	colWage     = "WAGE_RATE_OF_PAY_FROM"
+	colWageUnit = "WAGE_UNIT_OF_PAY"
 )
 
 // Counts is H-1B filing counts by employer key.
@@ -33,23 +35,35 @@ type employer struct {
 	names  map[string]int // spellings seen, to pick the most common
 	total  int
 	titles map[string]int
+	// wages: yearly pay by title ("" for all the employer's filings).
+	wages map[string][]int
 }
 
 // Add counts one filing.
-func (c Counts) Add(name, title string) {
+func (c Counts) Add(name, title string) { c.AddWage(name, title, 0) }
+
+// AddWage counts one filing with its yearly wage (0 when unknown).
+func (c Counts) AddWage(name, title string, wage int) {
 	k := Key(name)
 	if k == "" {
 		return
 	}
 	e := c[k]
 	if e == nil {
-		e = &employer{names: map[string]int{}, titles: map[string]int{}}
+		e = &employer{names: map[string]int{}, titles: map[string]int{}, wages: map[string][]int{}}
 		c[k] = e
 	}
 	e.total++
 	e.names[strings.TrimSpace(name)]++
-	if t := strings.TrimSpace(title); t != "" {
-		e.titles[strings.ToUpper(t)]++
+	t := normTitle(title)
+	if t != "" {
+		e.titles[t]++
+	}
+	if wage > 0 {
+		e.wages[""] = append(e.wages[""], wage)
+		if t != "" {
+			e.wages[t] = append(e.wages[t], wage)
+		}
 	}
 }
 
@@ -161,7 +175,7 @@ func (r *rowReader) row(c Counts, rec []string) error {
 		}
 		r.seen[id] = true
 	}
-	c.Add(get(colEmployer), get(colTitle))
+	c.AddWage(get(colEmployer), get(colTitle), Annual(get(colWage), get(colWageUnit)))
 	r.counted++
 	return nil
 }
@@ -173,9 +187,17 @@ func (r *rowReader) done() error {
 	return nil
 }
 
-// Save stores the counts for fiscalYear, replacing earlier data for the
-// same employers. It returns how many employers were saved.
+// Save stores the counts and wages for fiscalYear, replacing earlier data
+// for the same employers. It returns how many employers were saved.
 func (c Counts) Save(ctx context.Context, db *gorm.DB, fiscalYear string) (int, error) {
+	n, err := c.saveCounts(ctx, db, fiscalYear)
+	if err != nil {
+		return n, err
+	}
+	return n, c.saveWages(ctx, db, fiscalYear)
+}
+
+func (c Counts) saveCounts(ctx context.Context, db *gorm.DB, fiscalYear string) (int, error) {
 	rows := make([]models.SponsorEmployer, 0, len(c))
 	for key, e := range c {
 		rows = append(rows, models.SponsorEmployer{

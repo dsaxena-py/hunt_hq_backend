@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/capexempt"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/companies"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/india"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/match"
@@ -124,6 +125,7 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sit
 			existing.Description = sj.Description
 			existing.VisaPosting, existing.VisaQuote = visa.Scan(sj.Description)
 			existing.NoticeDays = india.NoticeDays(sj.Description)
+			capexempt.Set(&existing)
 			if prof != nil {
 				match.Fill(&existing, prof)
 			}
@@ -208,6 +210,7 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sit
 		Staffing:       companies.IsStaffing(sj.Company),
 		NoticeDays:     india.NoticeDays(sj.Description),
 	}
+	capexempt.Set(&j)
 	match.Fill(&j, prof)
 	if err := s.DB.WithContext(ctx).Create(&j).Error; err != nil {
 		return nil, err

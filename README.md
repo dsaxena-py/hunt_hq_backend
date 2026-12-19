@@ -64,12 +64,13 @@ Plans live in `internal/plans` (limits) and `internal/billing` (Stripe). The fro
 | Prepared applications | none | 10 in total | 10 a day | 25 a day |
 | Resume checks | 3 / 30 days | 5 in total | 30 / 30 days | 100 / 30 days |
 | Interview preps | 1 / 30 days | 3 in total | 5 / 30 days | 20 / 30 days |
+| Mock interviews | 1 / 30 days | 2 in total | 5 / 30 days | 20 / 30 days |
 | Resume reads (upload) | 3 / 30 days | 5 in total | 10 / 30 days | 20 / 30 days |
 | Watchlist | 1 | 5 | 5 | 25 |
 
 Prices (`billing.Offers`): US subscriptions, Starter $19 a month or $49 every 3 months, Pro $39 or $99. India one-time passes in rupees with no renewal (Indian card rules make recurring charges unreliable), Starter ₹799 for a month or ₹1,999 for 3, Pro ₹1,499 or ₹3,999. India passes need a card issued in India; any other card is refunded automatically. A pass bought while one is running starts when it ends (Pro over Starter starts now and keeps the Starter days, as Pro).
 
-How limits are enforced (`internal/router/auth.go`, all answering `402` with `"code": "plan_limit"` and a message): `quota` counts resume checks, interview preps and resume reads in `quota_uses` (given back when the request fails); `underLimit` caps saved searches and watched companies; `canApply` and `apply.Service.Allowance` cap applications (per 24 hours on paid plans, in total during the trial, none on Free). Monthly allowances count from the later of 30 days ago and the plan's start (`plan_started_at`, the billing period start for subscriptions). Scheduled runs match every user's searches up to their plan's limit (the oldest first); pool searches of paid and trial users are fetched before Free users', and only they get reserve requests for a brand-new search. Watchlist checks follow the same limit. Nothing is deleted when a plan shrinks.
+How limits are enforced (`internal/router/auth.go`, all answering `402` with `"code": "plan_limit"` and a message): `quota` counts resume checks, interview preps, mock interviews and resume reads in `quota_uses` (given back when the request fails); `underLimit` caps saved searches and watched companies; `canApply` and `apply.Service.Allowance` cap applications (per 24 hours on paid plans, in total during the trial, none on Free). Monthly allowances count from the later of 30 days ago and the plan's start (`plan_started_at`, the billing period start for subscriptions). Scheduled runs match every user's searches up to their plan's limit (the oldest first); pool searches of paid and trial users are fetched before Free users', and only they get reserve requests for a brand-new search. Watchlist checks follow the same limit. Nothing is deleted when a plan shrinks.
 
 Stripe: no products or prices are set up in the dashboard. `POST /billing/checkout` (`{"region": "us"|"in", "plan", "months"}`) makes a Checkout Session with inline prices for two products the server creates on first use (`hunthq_starter`, `hunthq_pro`) and returns its `url`. `POST /billing/portal` opens Stripe's customer portal (card, invoices, cancel). `POST /billing/change` (`{"plan", "months"}`) moves a subscription to another US price, charging or crediting the difference now. `GET /billing` is the plan, usage, limits, prices and recent payments. Plans are only granted from Stripe: `POST /billing/webhook` checks the signature, then reads the session or subscription back from Stripe (so late or repeated events can't undo newer state); payments are recorded once per Checkout Session (`payments`). Subscriptions stay on for 2 days past a period end (`plans.Grace`) in case the renewal event is late. Deleting an account cancels its subscription first.
 
@@ -188,7 +189,17 @@ curl -fL -A "Mozilla/5.0" -o q1.xlsx "<link to the Q1 file>"   # and q2, q3, q4
 bin/import-lca -year FY2025 q1.xlsx q2.xlsx q3.xlsx q4.xlsx
 ```
 
-Pass all of one fiscal year's quarters in one run. A filing that appears in more than one file (same `CASE_NUMBER`) is counted once. It reads `.xlsx` or `.csv`, counts certified H-1B rows per employer and replaces that employer's data. Employer names are matched loosely (case, punctuation and suffixes like Inc, LLC or Corp are ignored), so a few employers that file under another legal name won't match. `GET /visa-data` says whether data is loaded. `GET /jobs?visa=likely` keeps jobs whose posting offers sponsorship or whose employer filed H-1Bs (and whose posting doesn't rule it out); `visa=open` hides postings that rule it out.
+Pass all of one fiscal year's quarters in one run. A filing that appears in more than one file (same `CASE_NUMBER`) is counted once. It reads `.xlsx` or `.csv`, counts certified H-1B rows per employer and replaces that employer's data. It also keeps the offered pay (`WAGE_RATE_OF_PAY_FROM` and `WAGE_UNIT_OF_PAY`, turned into a yearly amount; amounts outside $15k to $2M are dropped) as `h1b_wages`: minimum, quartiles, median and maximum per employer and job title (up to 200 titles each) plus one row for all the employer's filings. Rerun the import after upgrading to fill it. Employer names are matched loosely (case, punctuation and suffixes like Inc, LLC or Corp are ignored), so a few employers that file under another legal name won't match. `GET /visa-data` says whether data is loaded. `GET /jobs?visa=likely` keeps jobs whose posting offers sponsorship or whose employer filed H-1Bs (and whose posting doesn't rule it out); `visa=open` hides postings that rule it out.
+
+## OPT counter, H-1B pay and cap-exempt jobs
+
+- **OPT counter** (`internal/opt`, `GET/PUT/DELETE /opt`): the user's OPT kind (`opt`: 90 unemployment days; `stem`: 150 in total), start and end dates and work periods (up to 30, `YYYY-MM-DD` text). Every day from the start through today (US Eastern) or the end date that no work period covers counts as unemployed. The answer has the days used and left, whether the user is employed today, and the last day within the limit if they stay unemployed. It's an estimate: the DSO and the SEVP Portal hold the official record.
+- **H-1B pay** (`internal/visa/wages.go`): `GET /h1b/employers?q=` finds employers in the filings (8, most filings first; `loaded` says whether pay data exists); `GET /h1b/wages?key=&title=` gives an employer's pay for titles like `title` (word overlap, short forms like "Sr" and "Mgr" written out) and for all roles. US jobs carry `h1b_wages` on `GET /jobs/:id`: the 3 closest titles and the all-roles row.
+- **Cap-exempt** (`internal/capexempt`): jobs get `cap_exempt` = `posting` when the posting says it's exempt from the H-1B cap (`cap_exempt_quote` is the sentence; "not cap-exempt" or "cap-subject" rules it out), else `university` or `research` from the employer's name (universities, colleges, research institutes, national labs, cancer centers; company words like Inc or LLC rule it out). Set when jobs are stored, and for older jobs at startup. `GET /jobs?cap_exempt=1` keeps only these.
+
+## Mock interviews
+
+`POST /jobs/:id/mock-interviews` starts a 5-question session (`quota`: mock interviews). The questions come from the job's interview prep pack when it has at least 5 (a mix of categories), else Claude writes them in the background. `POST /mock-interviews/:id/answer {index, answer}` (or `{index, skip: true}`) answers the questions in order; Claude grades each answer in the background (1-5 score, summary, up to 3 strengths and 3 things to improve, and a stronger answer built only from the user's own answer and resume, with missing details in [brackets]). The next question can be answered meanwhile. A session is done when every question is graded or skipped; its score is the average of the graded answers. A failed grade can be answered again. `GET /jobs/:id/mock-interviews` lists the last 10, `GET`/`DELETE /mock-interviews/:id`. Sessions stuck after a restart are marked failed when read.
 
 ## Your board: match score, hidden companies, daily email
 
@@ -235,9 +246,11 @@ internal/config/     env-based configuration
 internal/database/   Postgres connection, pool settings, migrations
 internal/auth/       accounts: password hashing, sessions, sign-in rate limits
 internal/claude/     Claude API client (structured JSON output, resume blocks)
-internal/interview/  interview prep packs
+internal/interview/  interview prep packs and mock interviews
+internal/opt/        OPT unemployment day counter
+internal/capexempt/  cap-exempt hints from postings and employer names
 internal/report/     weekly report numbers and alerts
-internal/visa/       sponsorship signals and DOL LCA import (cmd/import-lca)
+internal/visa/       sponsorship signals, H-1B pay and DOL LCA import (cmd/import-lca)
 internal/watch/      watchlist checks and new-job alerts
 internal/resume/     reading resumes, resume checks, tailoring, PDF output
 internal/docx/       text from DOCX files
