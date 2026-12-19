@@ -23,6 +23,7 @@ const (
 	colVisa     = "VISA_CLASS"
 	colEmployer = "EMPLOYER_NAME"
 	colTitle    = "JOB_TITLE"
+	colCase     = "CASE_NUMBER"
 )
 
 // Counts is H-1B filing counts by employer key.
@@ -54,27 +55,29 @@ func (c Counts) Add(name, title string) {
 
 // ReadFile adds the certified H-1B filings in an LCA disclosure file (.xlsx
 // or .csv, as published by the Department of Labor) to c, and returns how
-// many rows were counted.
-func (c Counts) ReadFile(path string) (int, error) {
+// many rows were counted. seen holds the case numbers counted so far, so a
+// filing that appears in two files (or a file passed twice) counts once; it
+// may be nil.
+func (c Counts) ReadFile(path string, seen map[string]bool) (int, error) {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".xlsx":
-		return c.readXLSX(path)
+		return c.readXLSX(path, seen)
 	case ".csv":
 		f, err := os.Open(path)
 		if err != nil {
 			return 0, err
 		}
 		defer f.Close()
-		return c.readCSV(f)
+		return c.readCSV(f, seen)
 	}
 	return 0, fmt.Errorf("%s: use the .xlsx or .csv file", path)
 }
 
-func (c Counts) readCSV(r io.Reader) (int, error) {
+func (c Counts) readCSV(r io.Reader, seen map[string]bool) (int, error) {
 	cr := csv.NewReader(r)
 	cr.FieldsPerRecord = -1
 	cr.LazyQuotes = true
-	var rows rowReader
+	rows := rowReader{seen: seen}
 	for {
 		rec, err := cr.Read()
 		if errors.Is(err, io.EOF) {
@@ -90,7 +93,7 @@ func (c Counts) readCSV(r io.Reader) (int, error) {
 	return rows.counted, rows.done()
 }
 
-func (c Counts) readXLSX(path string) (int, error) {
+func (c Counts) readXLSX(path string, seen map[string]bool) (int, error) {
 	f, err := excelize.OpenFile(path)
 	if err != nil {
 		return 0, err
@@ -105,7 +108,7 @@ func (c Counts) readXLSX(path string) (int, error) {
 		return 0, err
 	}
 	defer it.Close()
-	var rows rowReader
+	rows := rowReader{seen: seen}
 	for it.Next() {
 		rec, err := it.Columns()
 		if err != nil {
@@ -124,6 +127,7 @@ func (c Counts) readXLSX(path string) (int, error) {
 // rowReader finds the header row, then counts certified H-1B rows.
 type rowReader struct {
 	cols    map[string]int
+	seen    map[string]bool
 	counted int
 }
 
@@ -150,6 +154,12 @@ func (r *rowReader) row(c Counts, rec []string) error {
 	if !strings.HasPrefix(strings.ToUpper(get(colStatus)), "CERTIFIED") ||
 		strings.ToUpper(strings.ReplaceAll(get(colVisa), "-", "")) != "H1B" {
 		return nil
+	}
+	if id := strings.ToUpper(get(colCase)); id != "" && r.seen != nil {
+		if r.seen[id] {
+			return nil
+		}
+		r.seen[id] = true
 	}
 	c.Add(get(colEmployer), get(colTitle))
 	r.counted++

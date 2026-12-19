@@ -43,9 +43,9 @@ func main() {
 	if err := database.Migrate(db); err != nil {
 		log.Fatalf("migrate: %v", err)
 	}
-	counts := visa.Counts{}
+	counts, seen := visa.Counts{}, map[string]bool{}
 	for _, path := range flag.Args() {
-		n, err := counts.ReadFile(path)
+		n, err := counts.ReadFile(path, seen)
 		if err != nil {
 			log.Fatalf("%s: %v", path, err)
 		}

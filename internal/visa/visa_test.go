@@ -97,7 +97,7 @@ func TestReadFile(t *testing.T) {
 	}
 	for _, path := range []string{csvPath, xlsxPath} {
 		c := Counts{}
-		n, err := c.ReadFile(path)
+		n, err := c.ReadFile(path, map[string]bool{})
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
@@ -115,7 +115,17 @@ func TestReadFile(t *testing.T) {
 			t.Errorf("%s: name = %q", path, mostCommon(s.names))
 		}
 	}
-	if _, err := (Counts{}).ReadFile(filepath.Join(dir, "x.txt")); err == nil {
+	// The same filings in two files count once.
+	c, seen := Counts{}, map[string]bool{}
+	for _, path := range []string{csvPath, xlsxPath} {
+		if _, err := c.ReadFile(path, seen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c["stripe"].total != 3 {
+		t.Errorf("overlapping files: stripe counted %d, want 3", c["stripe"].total)
+	}
+	if _, err := (Counts{}).ReadFile(filepath.Join(dir, "x.txt"), nil); err == nil {
 		t.Error("want an error for .txt")
 	}
 }

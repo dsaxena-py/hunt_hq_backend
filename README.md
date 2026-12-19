@@ -155,7 +155,15 @@ Jobs also carry the employer's H-1B history (`sponsor`) from the US Department o
 go run ./cmd/import-lca -year FY2025 LCA_Disclosure_Data_FY2025_Q1.xlsx LCA_Disclosure_Data_FY2025_Q2.xlsx
 ```
 
-It reads `.xlsx` or `.csv`, counts certified H-1B rows per employer and replaces that employer's data. Employer names are matched loosely (case, punctuation and suffixes like Inc, LLC or Corp are ignored), so a few employers that file under another legal name won't match. `GET /visa-data` says whether data is loaded. `GET /jobs?visa=likely` keeps jobs whose posting offers sponsorship or whose employer filed H-1Bs (and whose posting doesn't rule it out); `visa=open` hides postings that rule it out.
+On Heroku the command is built as `bin/import-lca`, so it can run in a one-off dyno that downloads the files itself (the files are large; a bigger dyno keeps it from running out of memory):
+
+```bash
+heroku run --size=performance-m -a hunt-hq bash
+curl -fL -A "Mozilla/5.0" -o q1.xlsx "<link to the Q1 file>"   # and q2, q3, q4
+bin/import-lca -year FY2025 q1.xlsx q2.xlsx q3.xlsx q4.xlsx
+```
+
+Pass all of one fiscal year's quarters in one run. A filing that appears in more than one file (same `CASE_NUMBER`) is counted once. It reads `.xlsx` or `.csv`, counts certified H-1B rows per employer and replaces that employer's data. Employer names are matched loosely (case, punctuation and suffixes like Inc, LLC or Corp are ignored), so a few employers that file under another legal name won't match. `GET /visa-data` says whether data is loaded. `GET /jobs?visa=likely` keeps jobs whose posting offers sponsorship or whose employer filed H-1Bs (and whose posting doesn't rule it out); `visa=open` hides postings that rule it out.
 
 ## Watchlist and alerts
 
