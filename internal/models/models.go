@@ -21,5 +21,6 @@ func All() []any {
 		&Alert{},
 		&InterviewPrep{},
 		&ClaudeUsage{},
+		&ExpiredJob{},
 	}
 }

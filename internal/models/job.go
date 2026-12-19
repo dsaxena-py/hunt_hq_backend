@@ -94,6 +94,15 @@ type Job struct {
 	OutcomeAt *time.Time `gorm:"index" json:"outcome_at,omitempty"`
 }
 
+// ExpiredJob remembers a job deleted for being old, so fetching or a
+// watched board's next check doesn't store it again as new.
+type ExpiredJob struct {
+	ID        uint      `gorm:"primaryKey"`
+	CreatedAt time.Time `gorm:"index"`
+	UserID    uint      `gorm:"not null;uniqueIndex:idx_expired_user_key,priority:1"`
+	DedupeKey string    `gorm:"not null;uniqueIndex:idx_expired_user_key,priority:2"`
+}
+
 // Outcomes after applying.
 const (
 	OutcomeNone      = ""

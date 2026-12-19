@@ -30,6 +30,8 @@ type Config struct {
 	FetchSchedule     string
 	FetchTimezone     string
 	WorkdayMaxAgeDays int
+	// JobMaxAgeDays: the daily fetch deletes untouched jobs posted longer ago (0 keeps them).
+	JobMaxAgeDays int
 
 	// Preparing applications. Without AnthropicAPIKey, forms are still filled
 	// from the profile but there are no cover letters or drafted answers.
@@ -120,6 +122,7 @@ func Load() (*Config, error) {
 		FetchSchedule:     getEnvAllowEmpty("FETCH_SCHEDULE", "45 8 * * *"),
 		FetchTimezone:     getEnv("FETCH_TIMEZONE", "UTC"),
 		WorkdayMaxAgeDays: getEnvInt("WORKDAY_MAX_AGE_DAYS", 7),
+		JobMaxAgeDays:     getEnvInt("JOB_MAX_AGE_DAYS", 10),
 		AnthropicAPIKey:   os.Getenv("ANTHROPIC_API_KEY"),
 		ClaudeModel:       getEnv("CLAUDE_MODEL", "claude-opus-5-5"),
 		GreenhouseBaseURL: os.Getenv("GREENHOUSE_BASE_URL"),

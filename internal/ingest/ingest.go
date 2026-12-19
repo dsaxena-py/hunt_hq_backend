@@ -29,6 +29,8 @@ type Service struct {
 	JSearch           *jsearch.Client
 	Workday           *workday.Client
 	WorkdayMaxAgeDays int
+	// JobMaxAgeDays: see DeleteOld. 0 turns it off.
+	JobMaxAgeDays int
 	// AfterScheduledFetch runs after each user's daily fetch (used to
 	// prepare applications for the new jobs).
 	AfterScheduledFetch func(ctx context.Context, userID uint)
@@ -127,6 +129,21 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sit
 		return nil, err
 	}
 
+	// Don't bring back what DeleteOld removed, or store jobs it would remove.
+	if s.JobMaxAgeDays > 0 {
+		if sj.PostedAt != nil && sj.PostedAt.Before(s.oldCutoff()) {
+			return nil, nil
+		}
+		var expired int64
+		if err := s.DB.WithContext(ctx).Model(&models.ExpiredJob{}).
+			Where("user_id = ? AND dedupe_key = ?", userID, key).Count(&expired).Error; err != nil {
+			return nil, err
+		}
+		if expired > 0 {
+			return nil, nil
+		}
+	}
+
 	link, atsName, rt := route(sj.Company, opts)
 	visaSignal, visaQuote := visa.Scan(sj.Description)
 	j := models.Job{
@@ -208,6 +225,11 @@ func (s *Service) StartRun(userID uint, trigger string) (*models.FetchRun, error
 // RunScheduled fetches jobs for every user with an enabled search or Workday
 // company and a free trial that hasn't ended, one user at a time.
 func (s *Service) RunScheduled(ctx context.Context) {
+	if n, err := s.DeleteOld(ctx); err != nil {
+		log.Printf("scheduled fetch: delete old jobs: %v", err)
+	} else if n > 0 {
+		log.Printf("scheduled fetch: deleted %d jobs posted over %d days ago", n, s.JobMaxAgeDays)
+	}
 	var userIDs []uint
 	err := s.DB.WithContext(ctx).Raw(`
 		SELECT u.id FROM users u

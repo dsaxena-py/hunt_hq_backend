@@ -34,6 +34,8 @@ A saved search has a job role, an optional location, a work site (`any`, `remote
 - **Work site**: worked out from each posting (`work_site` on the job): hybrid if the title, location or description says so, remote if JSearch flags it or the title/location says remote, otherwise on-site. Jobs it can't place are kept.
 - **Salary**: hourly, daily, weekly and monthly pay is converted to yearly; a job is kept if its range overlaps yours. Jobs that list no salary are kept unless `salary_required` is set.
 
+Before fetching, the daily run deletes jobs posted more than `JOB_MAX_AGE_DAYS` days ago (default 10; by fetch date when a job has no posting date) that nobody acted on: still new or skipped, with no outcome, no interview prep and no application except a failed one. Applied jobs, prepared or approved applications and anything with an outcome stay, so the report keeps its history. Deleted jobs are remembered (`expired_jobs`, 180 days) and jobs posted longer ago aren't stored, so a search or a watched board can't bring them back as new. `0` turns this off.
+
 Jobs are merged when the same company, title and location show up again. Each job gets an `apply_route`:
 
 - `auto`: it has a Greenhouse, Lever or Ashby link on the employer's own board, so Hunt HQ can apply later.

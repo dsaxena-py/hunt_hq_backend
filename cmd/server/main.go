@@ -62,6 +62,7 @@ func main() {
 		JSearch:           jsearch.New(cfg.JSearchAPIKey),
 		Workday:           workday.New(),
 		WorkdayMaxAgeDays: cfg.WorkdayMaxAgeDays,
+		JobMaxAgeDays:     cfg.JobMaxAgeDays,
 	}
 	if cfg.JSearchBaseURL != "" {
 		svc.JSearch.BaseURL = cfg.JSearchBaseURL
