@@ -209,7 +209,11 @@ type Resume struct {
 	FileName    string    `gorm:"not null" json:"file_name"`
 	ContentType string    `gorm:"not null" json:"content_type"`
 	Size        int       `gorm:"not null" json:"size"`
-	Data        []byte    `gorm:"type:bytea;not null" json:"-"`
+	// The file is kept in the S3 bucket (FileKey, FileURL) when one is
+	// configured, otherwise in Data. Read it with resume.Load.
+	Data    []byte `gorm:"type:bytea" json:"-"`
+	FileKey string `gorm:"not null;default:''" json:"-"`
+	FileURL string `gorm:"not null;default:''" json:"-"`
 
 	// The resume as read by Claude, used to tailor it for each job.
 	ParseStatus string                        `json:"parse_status"` // parsing, ready, failed; empty without Claude

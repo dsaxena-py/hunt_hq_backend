@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ats"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/files"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
@@ -47,6 +48,7 @@ func (s *Service) allowed(ctx context.Context, userID uint, jobs []models.Job) (
 // here; the user approves each application first.
 type Service struct {
 	DB                *gorm.DB
+	Files             *files.Store // S3 bucket with resume files; nil: they're in the database
 	HTTP              *http.Client
 	GreenhouseBaseURL string
 	Writer            Writer // nil: no cover letters or AI answers

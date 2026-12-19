@@ -16,6 +16,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/claude"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/config"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/database"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/files"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/interview"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/mail"
@@ -105,6 +106,19 @@ func main() {
 		log.Println("note: STRIPE_SECRET_KEY is not set; plans can't be bought")
 	}
 	resumes := &resume.Service{DB: db}
+	switch fc := cfg.Files; {
+	case fc.Configured():
+		store, err := files.New(fc)
+		if err != nil {
+			log.Fatalf("file storage: %v", err)
+		}
+		resumes.Files, prep.Files = store, store
+		log.Printf("resume files are stored in the %s bucket", fc.Bucket)
+	case fc.Endpoint != "" || fc.Bucket != "" || fc.AccessKey != "" || fc.SecretKey != "":
+		log.Println("warning: some S3_* settings are missing (S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY); resume files stay in the database")
+	default:
+		log.Println("note: S3_BUCKET is not set; resume files are kept in the database")
+	}
 	interviews := &interview.Service{DB: db}
 	if cfg.AnthropicAPIKey != "" {
 		costs := &usage.Recorder{DB: db}
@@ -123,6 +137,18 @@ func main() {
 	}
 	if err := resumes.ResumePending(context.Background()); err != nil {
 		log.Printf("read pending resumes: %v", err)
+	}
+	if resumes.Files.Enabled() {
+		// Files uploaded before the bucket was set up move there in the background.
+		go func() {
+			n, err := resumes.MoveToBucket(context.Background())
+			if n > 0 {
+				log.Printf("moved %d resume files to the bucket", n)
+			}
+			if err != nil {
+				log.Printf("move resume files to the bucket: %v", err)
+			}
+		}()
 	}
 	if cfg.AutoPrepare {
 		svc.AfterScheduledFetch = prep.PrepareNew

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dsaxena-py/hunt_hq_backend/internal/files"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -29,8 +30,9 @@ var (
 // Service reads resumes and checks them against jobs. With a nil AI,
 // resumes are stored but not read, and checks are unavailable.
 type Service struct {
-	DB *gorm.DB
-	AI AI
+	DB    *gorm.DB
+	AI    AI
+	Files *files.Store // S3 bucket for resume files; nil keeps them in the database
 
 	mu      sync.Mutex
 	running map[string]bool
@@ -102,7 +104,13 @@ func (s *Service) Parse(ctx context.Context, userID uint, version time.Time) err
 	if err := db.Where("user_id = ? AND created_at = ?", userID, version).First(&r).Error; err != nil {
 		return err
 	}
-	p, err := s.AI.Parse(ctx, r.Data, r.FileName)
+	var p *Parsed
+	data, err := Load(ctx, s.Files, &r)
+	if err != nil {
+		err = fmt.Errorf("couldn't open the uploaded file, try uploading it again (%w)", err)
+	} else {
+		p, err = s.AI.Parse(ctx, data, r.FileName)
+	}
 	update := map[string]any{"parse_status": models.ResumeParsed, "parse_error": ""}
 	if err != nil {
 		update = map[string]any{"parse_status": models.ResumeFailed, "parse_error": friendly(err)}

@@ -26,6 +26,8 @@ func Migrate(db *gorm.DB) error {
 	}
 	// Searches made before Role/Location/WorkSite existed: keep their text as the role.
 	for _, stmt := range []string{
+		// Resume files can now live in the S3 bucket instead of this column.
+		"ALTER TABLE resumes ALTER COLUMN data DROP NOT NULL",
 		"UPDATE search_queries SET role = query WHERE role = ''",
 		"UPDATE search_queries SET work_site = 'remote' WHERE remote_only AND work_site = 'any'",
 		// Accounts made before the free trial existed start theirs now.

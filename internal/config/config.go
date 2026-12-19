@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/files"
 	"io/fs"
 	"log"
 	"os"
@@ -73,6 +74,11 @@ type Config struct {
 	StripeSecretKey     string
 	StripeWebhookSecret string
 	StripeBaseURL       string
+
+	// Files is the S3-compatible bucket (DigitalOcean Spaces) for resume
+	// files: S3_ENDPOINT, S3_REGION (optional), S3_BUCKET, S3_ACCESS_KEY_ID,
+	// S3_SECRET_ACCESS_KEY. Without it, files are kept in the database.
+	Files files.Config
 }
 
 type MailConfig struct {
@@ -156,6 +162,13 @@ func Load() (*Config, error) {
 		StripeSecretKey:      os.Getenv("STRIPE_SECRET_KEY"),
 		StripeWebhookSecret:  os.Getenv("STRIPE_WEBHOOK_SECRET"),
 		StripeBaseURL:        os.Getenv("STRIPE_BASE_URL"),
+		Files: files.Config{
+			Endpoint:  strings.TrimRight(strings.TrimSpace(os.Getenv("S3_ENDPOINT")), "/"),
+			Region:    strings.TrimSpace(os.Getenv("S3_REGION")),
+			Bucket:    strings.TrimSpace(os.Getenv("S3_BUCKET")),
+			AccessKey: strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
+			SecretKey: strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
+		},
 		Mail: MailConfig{
 			Host:     strings.TrimSpace(os.Getenv("SMTP_HOST")),
 			Port:     getEnvInt("SMTP_PORT", 587),

@@ -27,6 +27,8 @@ type AccountHandler struct {
 	DeleteLimiter      *auth.Limiter // delete attempts per user
 	// CancelBilling ends the user's subscription before the account goes.
 	CancelBilling func(ctx context.Context, u *models.User) error
+	// RemoveFiles deletes the user's stored files once the account is gone.
+	RemoveFiles func(ctx context.Context, userID uint) error
 }
 
 type forgotRequest struct {
@@ -191,6 +193,11 @@ func (h *AccountHandler) DeleteAccount(c *gin.Context) {
 	case err != nil:
 		dbError(c, err)
 	default:
+		if h.RemoveFiles != nil {
+			if err := h.RemoveFiles(c.Request.Context(), u.ID); err != nil {
+				log.Printf("delete account %d: files: %v", u.ID, err)
+			}
+		}
 		c.Status(http.StatusNoContent)
 	}
 }

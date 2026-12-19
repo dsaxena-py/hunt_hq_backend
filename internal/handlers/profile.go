@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/apply"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/files"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/plans"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
@@ -329,19 +330,19 @@ func (h *ProfileHandler) UploadResume(c *gin.Context) {
 		name = name[len(name)-200:]
 	}
 	r := models.Resume{
-		UserID: uid(c), FileName: name, ContentType: contentType, Size: len(data), Data: data,
+		UserID: uid(c), FileName: name, ContentType: contentType, Size: len(data),
 		// Postgres keeps microseconds; the parse matches the row by this time.
 		CreatedAt: time.Now().UTC().Truncate(time.Microsecond),
 	}
 	if h.Resume.Enabled() {
 		r.ParseStatus = models.ResumeParsing
 	}
-	err = h.DB.WithContext(c.Request.Context()).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "user_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"created_at", "file_name", "content_type", "size", "data",
-			"parse_status", "parse_error", "parsed"}),
-	}).Create(&r).Error
-	if err != nil {
+	if err := h.Resume.Save(c.Request.Context(), &r, data); err != nil {
+		if errors.Is(err, files.ErrUnavailable) {
+			c.Error(err)
+			c.JSON(http.StatusBadGateway, gin.H{"error": "Your resume couldn't be saved right now. Try again in a minute."})
+			return
+		}
 		dbError(c, err)
 		return
 	}
@@ -380,13 +381,19 @@ func (h *ProfileHandler) DownloadResume(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
+	data, err := resume.Load(c.Request.Context(), h.Resume.Files, &r)
+	if err != nil {
+		c.Error(err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "Your resume file couldn't be opened right now. Try again in a minute."})
+		return
+	}
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", r.FileName))
 	c.Header("X-Content-Type-Options", "nosniff")
-	c.Data(http.StatusOK, r.ContentType, r.Data)
+	c.Data(http.StatusOK, r.ContentType, data)
 }
 
 func (h *ProfileHandler) DeleteResume(c *gin.Context) {
-	if err := h.DB.WithContext(c.Request.Context()).Where("user_id = ?", uid(c)).Delete(&models.Resume{}).Error; err != nil {
+	if err := h.Resume.Remove(c.Request.Context(), uid(c)); err != nil {
 		dbError(c, err)
 		return
 	}

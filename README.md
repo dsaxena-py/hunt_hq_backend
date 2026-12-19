@@ -232,10 +232,15 @@ internal/ingest/     stores jobs, merges duplicates, picks apply links, runs fet
 internal/models/     Gorm models (register them in models.All for AutoMigrate)
 internal/plans/      plans (Free, trial, Starter, Pro), their limits and usage
 internal/billing/    Stripe Checkout, portal, webhooks
+internal/files/      S3 bucket (DigitalOcean Spaces) for resume files
 internal/router/     Gin routes and API token check
 internal/scheduler/  daily fetch and weekly report schedules
 internal/sources/    JSearch, Workday and job board (Greenhouse, Lever, Ashby) fetchers
 ```
+
+## Resume files
+
+With `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` set, uploaded resumes go to that bucket under `resumes/<user id>/`, private, and the `resumes` row keeps only `file_key` and `file_url`. The app reads them back with its keys (`resume.Load`), so the bucket never needs to be public. A new upload deletes the old file, removing the resume deletes it, and deleting the account deletes the user's folder. On start, files still in the database (`resumes.data`) are moved to the bucket. Without these settings, files stay in `resumes.data`.
 
 ## Configuration
 

@@ -75,6 +75,9 @@ func New(d Deps) *gin.Engine {
 	if d.Billing.Enabled() {
 		account.CancelBilling = d.Billing.CancelNow
 	}
+	if d.Resume != nil && d.Resume.Files.Enabled() {
+		account.RemoveFiles = d.Resume.RemoveAll
+	}
 	api.POST("/auth/password/forgot", account.ForgotPassword)
 	api.POST("/auth/password/check", account.CheckReset)
 	api.POST("/auth/password/reset", account.ResetPassword)

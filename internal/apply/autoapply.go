@@ -217,7 +217,11 @@ func (s *Service) ResumeFile(ctx context.Context, app *models.Application) (data
 			return pdf, fileBase(r.Parsed.Data().Name, r.FileName) + ".pdf", "application/pdf", nil
 		}
 	}
-	return r.Data, r.FileName, r.ContentType, nil
+	data, err = resume.Load(ctx, s.Files, &r)
+	if err != nil {
+		return nil, "", "", err
+	}
+	return data, r.FileName, r.ContentType, nil
 }
 
 // fileBase is "First Last - Resume", or the uploaded file's name.
@@ -444,14 +448,20 @@ func (s *Service) writeInput(ctx context.Context, a Applicant, r *models.Resume,
 	in := WriteInput{Applicant: a, JobTitle: j.Title, Company: j.Company, JobText: jobDesc, Questions: open}
 	if pdf := s.tailoredResume(ctx, j, r); pdf != nil {
 		in.ResumePDF = pdf
-	} else if strings.HasSuffix(strings.ToLower(r.FileName), ".docx") {
-		text, err := docx.Text(r.Data)
+	} else {
+		data, err := resume.Load(ctx, s.Files, r)
 		if err != nil {
 			return in, err
 		}
-		in.ResumeText = text
-	} else if bytes.HasPrefix(r.Data, []byte("%PDF")) {
-		in.ResumePDF = r.Data
+		if strings.HasSuffix(strings.ToLower(r.FileName), ".docx") {
+			text, err := docx.Text(data)
+			if err != nil {
+				return in, err
+			}
+			in.ResumeText = text
+		} else if bytes.HasPrefix(data, []byte("%PDF")) {
+			in.ResumePDF = data
+		}
 	}
 	return in, nil
 }
