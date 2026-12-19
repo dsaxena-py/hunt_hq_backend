@@ -45,9 +45,29 @@ type User struct {
 	// LastDigestAt is when the last daily email went out; jobs found since
 	// go in the next one.
 	LastDigestAt *time.Time `json:"-"`
+	// CheckinEmail: emails asking whether a company replied, 5 days after
+	// applying (internal/followup); on for new accounts. LastCheckinAt is
+	// when the last one went out.
+	CheckinEmail  bool       `gorm:"not null;default:true" json:"-"`
+	LastCheckinAt *time.Time `json:"-"`
 	// EmailToken signs the unsubscribe link in emails ("" until the first
 	// email that needs one).
 	EmailToken string `gorm:"index;not null;default:''" json:"-"`
+}
+
+// SavedAnswer is an answer in the user's answer bank: it fills the same
+// question on later applications before Claude is asked.
+type SavedAnswer struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	UserID    uint      `gorm:"not null;uniqueIndex:idx_saved_answer_user_key,priority:1" json:"-"`
+	Question  string    `gorm:"not null" json:"question"`
+	Answer    string    `gorm:"type:text;not null" json:"answer"`
+	// Key is the question normalized for matching (apply.QuestionKey).
+	Key string `gorm:"not null;uniqueIndex:idx_saved_answer_user_key,priority:2" json:"-"`
+	// Uses counts the applications it filled.
+	Uses int `gorm:"not null;default:0" json:"uses"`
 }
 
 // HiddenCompany is a company the user doesn't want on their board.
@@ -219,6 +239,15 @@ type Profile struct {
 	SalaryCurrency    string                      `json:"salary_currency"`
 	StartAvailability string                      `json:"start_availability"` // see Start* constants
 
+	// Asked on Indian applications. CTC (cost to company) is yearly, in
+	// SalaryCurrency. NoticePeriodDays is the notice the user must serve
+	// (0: can join immediately); LastWorkingDay (YYYY-MM-DD) when serving it.
+	NoticePeriodDays *int   `json:"notice_period_days"`
+	ServingNotice    *bool  `json:"serving_notice"`
+	LastWorkingDay   string `json:"last_working_day"`
+	CurrentCTC       *int   `json:"current_ctc"`
+	ExpectedCTC      *int   `json:"expected_ctc"`
+
 	// Voluntary self-identification; see SelfID* constants.
 	Gender     string `json:"gender"`
 	Ethnicity  string `json:"ethnicity"`
@@ -226,14 +255,22 @@ type Profile struct {
 	Disability string `json:"disability"`
 }
 
-// Resume is the user's uploaded resume file. One per user for now.
+// Resume is one of the user's uploaded resumes (up to pick.MaxResumes).
+// One is the default: it fills the profile and is used for jobs whose
+// search doesn't pick another. CreatedAt is the upload time of the current
+// file and keys background work, so a newer upload wins.
 type Resume struct {
-	ID          uint      `gorm:"primaryKey" json:"id"`
-	CreatedAt   time.Time `json:"uploaded_at"`
-	UserID      uint      `gorm:"uniqueIndex;not null" json:"-"`
-	FileName    string    `gorm:"not null" json:"file_name"`
-	ContentType string    `gorm:"not null" json:"content_type"`
-	Size        int       `gorm:"not null" json:"size"`
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	CreatedAt time.Time `json:"uploaded_at"`
+	UserID    uint      `gorm:"index:idx_resumes_user;not null" json:"-"`
+	// Name tells the user's resumes apart, e.g. "Product manager".
+	Name string `gorm:"not null;default:''" json:"name"`
+	// IsDefault: at most one per user (a partial unique index). Gorm skips
+	// false on create, so the column defaults to false.
+	IsDefault   bool   `gorm:"not null;default:false" json:"is_default"`
+	FileName    string `gorm:"not null" json:"file_name"`
+	ContentType string `gorm:"not null" json:"content_type"`
+	Size        int    `gorm:"not null" json:"size"`
 	// The file is kept in the S3 bucket (FileKey, FileURL) when one is
 	// configured, otherwise in Data. Read it with resume.Load.
 	Data    []byte `gorm:"type:bytea" json:"-"`

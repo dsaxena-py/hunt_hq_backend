@@ -1,11 +1,14 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
+	"github.com/dsaxena-py/hunt_hq_backend/internal/match"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/region"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume/pick"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/workday"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -47,6 +50,31 @@ type searchQueryRequest struct {
 	JobRequirements *string `json:"job_requirements"`
 	NumPages        *int    `json:"num_pages"`
 	Enabled         *bool   `json:"enabled"`
+	// ResumeID picks the resume for this search's jobs; 0 uses the default.
+	ResumeID *uint `json:"resume_id"`
+}
+
+// setResume applies the request's resume choice after checking the resume
+// is the user's. It writes the error response and returns false otherwise.
+func (h *SourcesHandler) setResume(c *gin.Context, r searchQueryRequest, q *models.SearchQuery) bool {
+	if r.ResumeID == nil {
+		return true
+	}
+	if *r.ResumeID == 0 {
+		q.ResumeID = nil
+		return true
+	}
+	if _, err := pick.ID(c.Request.Context(), h.DB, uid(c), *r.ResumeID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			badRequest(c, "that resume doesn't exist")
+		} else {
+			dbError(c, err)
+		}
+		return false
+	}
+	id := *r.ResumeID
+	q.ResumeID = &id
+	return true
 }
 
 func (r searchQueryRequest) apply(q *models.SearchQuery) string {
@@ -149,6 +177,9 @@ func (h *SourcesHandler) CreateSearchQuery(c *gin.Context) {
 		badRequest(c, msg)
 		return
 	}
+	if !h.setResume(c, req, &q) {
+		return
+	}
 	// Searches cover the user's own market (RequireRegion on the route).
 	if info := regionFrom(c); info != nil {
 		q.Country = info.Region
@@ -181,6 +212,10 @@ func (h *SourcesHandler) UpdateSearchQuery(c *gin.Context) {
 		badRequest(c, msg)
 		return
 	}
+	oldResume := q.ResumeID
+	if !h.setResume(c, req, &q) {
+		return
+	}
 	if req.Country != nil {
 		info, err := RegionOf(h.DB, c)
 		if err != nil {
@@ -196,6 +231,10 @@ func (h *SourcesHandler) UpdateSearchQuery(c *gin.Context) {
 	if err := db.Save(&q).Error; err != nil {
 		dbError(c, err)
 		return
+	}
+	if !sameUint(oldResume, q.ResumeID) {
+		// The search's jobs are now scored against another resume.
+		match.StartRescore(h.DB, uid(c))
 	}
 	h.matchLater(q)
 	c.JSON(http.StatusOK, q)
@@ -315,4 +354,8 @@ func (h *SourcesHandler) delete(c *gin.Context, model any) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+func sameUint(a, b *uint) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }

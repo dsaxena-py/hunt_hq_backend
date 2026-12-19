@@ -6,6 +6,8 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/apply"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/companies"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/digest"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/followup"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/india"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/match"
 	"log"
 	"net/http"
@@ -65,6 +67,9 @@ func main() {
 	}
 	if err := companies.BackfillStaffing(context.Background(), db); err != nil {
 		log.Printf("backfill staffing: %v", err)
+	}
+	if err := india.Backfill(context.Background(), db); err != nil {
+		log.Printf("notice period backfill: %v", err)
 	}
 	go func() {
 		if err := match.Backfill(context.Background(), db); err != nil {
@@ -235,6 +240,8 @@ func main() {
 	if cfg.DigestInterval > 0 {
 		digests := &digest.Service{DB: db, Mail: mailer, AppURL: cfg.AppURL}
 		go digests.Loop(rootCtx, cfg.DigestInterval)
+		checkins := &followup.Service{DB: db, Mail: mailer, AppURL: cfg.AppURL}
+		go checkins.Loop(rootCtx, cfg.DigestInterval)
 	}
 
 	srv := &http.Server{

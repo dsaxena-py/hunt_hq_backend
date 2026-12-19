@@ -23,7 +23,7 @@ const batchGiveUp = 26 * time.Hour
 func batchItemID(jobID uint) string { return fmt.Sprintf("job-%d", jobID) }
 
 func (s *Service) prepareBatched(ctx context.Context, bw BatchWriter, userID uint, jobs []models.Job) {
-	applicant, resume, err := s.loadApplicant(ctx, userID)
+	applicant, err := s.loadApplicant(ctx, userID)
 	if err != nil {
 		for _, j := range jobs {
 			s.fail(ctx, userID, j.ID, err)
@@ -37,7 +37,7 @@ func (s *Service) prepareBatched(ctx context.Context, bw BatchWriter, userID uin
 	var items []BatchItem
 	var drafts []pending
 	for _, j := range jobs {
-		app, in, err := s.draft(ctx, applicant, resume, j)
+		app, in, err := s.draft(ctx, applicant, j)
 		if err != nil {
 			log.Printf("prepare job %d for user %d: %v", j.ID, userID, err)
 			s.fail(ctx, userID, j.ID, err)
@@ -152,12 +152,12 @@ func (s *Service) prepareNow(ctx context.Context, userID, jobID uint) {
 		s.fail(ctx, userID, jobID, err)
 		return
 	}
-	applicant, resume, err := s.loadApplicant(ctx, userID)
+	applicant, err := s.loadApplicant(ctx, userID)
 	if err != nil {
 		s.fail(ctx, userID, jobID, err)
 		return
 	}
-	app, err := s.prepare(ctx, applicant, resume, j)
+	app, err := s.prepare(ctx, applicant, j)
 	if err != nil {
 		log.Printf("prepare job %d for user %d: %v", jobID, userID, err)
 		s.fail(ctx, userID, jobID, err)

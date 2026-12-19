@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/companies"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/india"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/match"
 	"log"
 	"sync"
@@ -76,6 +77,7 @@ func (s *Service) store(ctx context.Context, userID uint, jobs []sources.Job, or
 	var created []models.Job
 	var prof *match.Profile
 	profLoaded := false
+	profiles := match.NewProfiles(s.DB, userID)
 	for _, sj := range jobs {
 		if sj.Title == "" || sj.Company == "" {
 			continue
@@ -85,8 +87,8 @@ func (s *Service) store(ctx context.Context, userID uint, jobs []sources.Job, or
 			continue
 		}
 		if !profLoaded {
-			// The resume, to score new jobs against; loaded once per call.
-			p, err := match.LoadProfile(ctx, s.DB, userID)
+			// The search's resume, to score new jobs against; loaded once per call.
+			p, err := profiles.For(ctx, origin.SearchQueryID)
 			if err != nil {
 				return created, err
 			}
@@ -121,6 +123,7 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sit
 		if existing.Description == "" && sj.Description != "" {
 			existing.Description = sj.Description
 			existing.VisaPosting, existing.VisaQuote = visa.Scan(sj.Description)
+			existing.NoticeDays = india.NoticeDays(sj.Description)
 			if prof != nil {
 				match.Fill(&existing, prof)
 			}
@@ -203,6 +206,7 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sit
 		VisaPosting:    visaSignal,
 		VisaQuote:      visaQuote,
 		Staffing:       companies.IsStaffing(sj.Company),
+		NoticeDays:     india.NoticeDays(sj.Description),
 	}
 	match.Fill(&j, prof)
 	if err := s.DB.WithContext(ctx).Create(&j).Error; err != nil {

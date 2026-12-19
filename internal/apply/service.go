@@ -15,6 +15,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/files"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume/pick"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -202,7 +203,7 @@ func (s *Service) placeholder(ctx context.Context, userID uint, j models.Job) {
 }
 
 func (s *Service) prepareAll(ctx context.Context, userID uint, jobs []models.Job) {
-	applicant, resume, err := s.loadApplicant(ctx, userID)
+	applicant, err := s.loadApplicant(ctx, userID)
 	if err != nil {
 		for _, j := range jobs {
 			s.fail(ctx, userID, j.ID, err)
@@ -214,7 +215,7 @@ func (s *Service) prepareAll(ctx context.Context, userID uint, jobs []models.Job
 			s.fail(ctx, userID, j.ID, ctx.Err())
 			continue
 		}
-		app, err := s.prepare(ctx, applicant, resume, j)
+		app, err := s.prepare(ctx, applicant, j)
 		if err != nil {
 			log.Printf("prepare job %d for user %d: %v", j.ID, userID, err)
 			s.fail(ctx, userID, j.ID, err)
@@ -237,33 +238,38 @@ func (s *Service) complete(ctx context.Context, app *models.Application) {
 	}
 }
 
-func (s *Service) loadApplicant(ctx context.Context, userID uint) (Applicant, *models.Resume, error) {
+func (s *Service) loadApplicant(ctx context.Context, userID uint) (Applicant, error) {
 	var u models.User
 	if err := s.DB.WithContext(ctx).First(&u, userID).Error; err != nil {
-		return Applicant{}, nil, err
+		return Applicant{}, err
 	}
 	var p models.Profile
 	if err := s.DB.WithContext(ctx).Where("user_id = ?", userID).Limit(1).Find(&p).Error; err != nil {
-		return Applicant{}, nil, err
+		return Applicant{}, err
 	}
 	if strings.TrimSpace(p.FirstName) == "" || strings.TrimSpace(p.LastName) == "" {
-		return Applicant{}, nil, errors.New("add your first and last name to your profile first")
+		return Applicant{}, errors.New("add your first and last name to your profile first")
 	}
-	var r models.Resume
-	err := s.DB.WithContext(ctx).Where("user_id = ?", userID).First(&r).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return Applicant{}, nil, errors.New("upload your resume on the profile page first")
+	if _, err := pick.Default(ctx, s.DB, userID); err != nil {
+		return Applicant{}, err
 	}
+	return Applicant{Email: u.Email, Profile: p, HasResume: true}, nil
+}
+
+// jobResume is the resume used for a job (its search's, else the default),
+// with its file data.
+func (s *Service) jobResume(ctx context.Context, userID, jobID uint) (*models.Resume, error) {
+	r, err := pick.ForJob(ctx, s.DB, userID, jobID)
 	if err != nil {
-		return Applicant{}, nil, err
+		return nil, err
 	}
-	return Applicant{Email: u.Email, Profile: p, HasResume: true}, &r, nil
+	return pick.WithData(ctx, s.DB, r)
 }
 
 // prepare builds the application for a job, with Claude's answers.
-func (s *Service) prepare(ctx context.Context, a Applicant, resume *models.Resume, j models.Job) (*models.Application, error) {
+func (s *Service) prepare(ctx context.Context, a Applicant, j models.Job) (*models.Application, error) {
 	ctx = usage.For(ctx, j.UserID, usage.Application)
-	app, in, err := s.draft(ctx, a, resume, j)
+	app, in, err := s.draft(ctx, a, j)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +286,11 @@ func (s *Service) prepare(ctx context.Context, a Applicant, resume *models.Resum
 // draft reads the form and fills in what the profile answers. It returns
 // what Claude should write, or nil when nothing is left for Claude: every
 // question answered and no place on the form for a cover letter.
-func (s *Service) draft(ctx context.Context, a Applicant, resume *models.Resume, j models.Job) (*models.Application, *WriteInput, error) {
+func (s *Service) draft(ctx context.Context, a Applicant, j models.Job) (*models.Application, *WriteInput, error) {
+	resume, err := s.jobResume(ctx, j.UserID, j.ID)
+	if err != nil {
+		return nil, nil, err
+	}
 	app := &models.Application{
 		UserID: j.UserID, JobID: j.ID, ATS: j.ApplyATS, ApplyLink: j.ApplyLink,
 	}
@@ -307,6 +317,12 @@ func (s *Service) draft(ctx context.Context, a Applicant, resume *models.Resume,
 	}
 
 	FillFromProfile(app.Answers, a)
+	// Then the user's own saved answers, before anything is left to Claude.
+	bank, err := LoadBank(ctx, s.DB, j.UserID)
+	if err != nil {
+		return nil, nil, err
+	}
+	countUses(ctx, s.DB, bank.Fill(app.Answers))
 
 	// Everything still empty and not sensitive goes to Claude.
 	var open []models.Answer

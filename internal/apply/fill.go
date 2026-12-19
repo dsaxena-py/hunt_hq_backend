@@ -86,6 +86,9 @@ func profileAnswer(q models.Answer, a Applicant) string {
 	if q.Sensitive || IsSensitive(label) {
 		return selfIDAnswer(q, label, p)
 	}
+	if v, ok := indiaAnswer(q, label, p); ok {
+		return v
+	}
 	switch {
 	case q.Type == models.FieldFile:
 		if (id == "resume" || has("resume", "cv")) && a.HasResume {

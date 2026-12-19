@@ -14,6 +14,8 @@ func Migrate(db *gorm.DB) error {
 	for _, stmt := range []string{
 		"DROP INDEX IF EXISTS idx_jobs_dedupe_key",
 		"DROP INDEX IF EXISTS idx_workday_companies_careers_url",
+		// Users can now keep several resumes: drop the old one-per-user index.
+		"DROP INDEX IF EXISTS idx_resumes_user_id",
 	} {
 		if err := db.Exec(stmt).Error; err != nil {
 			return fmt.Errorf("migrate: %s: %w", stmt, err)
@@ -35,6 +37,10 @@ func Migrate(db *gorm.DB) error {
 		`UPDATE jobs SET applied_at = COALESCE(
 			(SELECT a.submitted_at FROM applications a WHERE a.job_id = jobs.id AND a.user_id = jobs.user_id),
 			jobs.updated_at) WHERE status = 'applied' AND applied_at IS NULL`,
+		// Resumes from before there could be several: each user's oldest is the default.
+		`UPDATE resumes SET is_default = true WHERE id IN (
+			SELECT min(id) FROM resumes GROUP BY user_id HAVING NOT bool_or(is_default))`,
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_resumes_one_default ON resumes (user_id) WHERE is_default",
 		fmt.Sprintf("UPDATE users SET trial_ends_at = now() + interval '%d days' WHERE trial_ends_at IS NULL", models.TrialDays),
 	} {
 		if err := db.Exec(stmt).Error; err != nil {

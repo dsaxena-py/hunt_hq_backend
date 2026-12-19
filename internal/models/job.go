@@ -103,6 +103,19 @@ type Job struct {
 	// rejected, or empty while waiting.
 	Outcome   string     `gorm:"not null;default:''" json:"outcome"`
 	OutcomeAt *time.Time `gorm:"index" json:"outcome_at,omitempty"`
+
+	// Follow-ups on an application without an outcome (internal/followup).
+	// ReplyCheckAt: when we emailed to ask whether the company replied.
+	// NoReplyAt: when the user last told us there's no reply yet.
+	// FollowedUpAt, FollowUps: the user's last follow-up and how many they sent.
+	ReplyCheckAt *time.Time `json:"reply_check_at,omitempty"`
+	NoReplyAt    *time.Time `json:"no_reply_at,omitempty"`
+	FollowedUpAt *time.Time `json:"followed_up_at,omitempty"`
+	FollowUps    int        `gorm:"not null;default:0" json:"follow_ups"`
+
+	// NoticeDays is the longest notice period the posting accepts, read
+	// from its text (0: immediate joiners); nil when it doesn't say.
+	NoticeDays *int `json:"notice_days,omitempty"`
 }
 
 // ExpiredJob remembers a job deleted for being old, so fetching or a

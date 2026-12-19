@@ -31,8 +31,11 @@ type SearchQuery struct {
 	EmploymentTypes string `json:"employment_types"` // comma list: FULLTIME,CONTRACTOR,PARTTIME,INTERN
 	JobRequirements string `json:"job_requirements"` // comma list, see JSearch docs
 	// NumPages to fetch per run. Each page is up to 10 jobs and costs one JSearch credit.
-	NumPages int  `gorm:"not null;default:1" json:"num_pages"`
-	Enabled  bool `gorm:"not null" json:"enabled"`
+	NumPages int `gorm:"not null;default:1" json:"num_pages"`
+	// ResumeID is the resume this search's jobs are scored and applied
+	// with; nil uses the default resume.
+	ResumeID *uint `gorm:"index" json:"resume_id"`
+	Enabled  bool  `gorm:"not null" json:"enabled"`
 }
 
 // WorkdayCompany is a company whose Workday careers site is checked on every fetch.

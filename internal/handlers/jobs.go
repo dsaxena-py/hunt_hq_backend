@@ -163,6 +163,7 @@ func (h *JobsHandler) Update(c *gin.Context) {
 	// wasn't sent after all.
 	if job.Status == models.JobStatusApplied && status != models.JobStatusApplied {
 		updates["applied_at"], updates["outcome"], updates["outcome_at"] = nil, models.OutcomeNone, nil
+		updates["reply_check_at"], updates["no_reply_at"], updates["followed_up_at"], updates["follow_ups"] = nil, nil, nil, 0
 	}
 	if status == models.JobStatusApplied && job.AppliedAt == nil {
 		updates["applied_at"] = now

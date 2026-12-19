@@ -47,6 +47,7 @@ func New(d Deps) *gin.Engine {
 	r.GET("/health", health.Health)
 
 	api := r.Group("/api/v1")
+	follow := &handlers.FollowUpHandler{DB: d.DB}
 
 	// Client IPs come from X-Forwarded-For, which the dashboard sets from the
 	// visitor's address (gin trusts it by default). The per-email limit
@@ -127,6 +128,21 @@ func New(d Deps) *gin.Engine {
 	priv.GET("/profile/resume", profile.DownloadResume)
 	priv.DELETE("/profile/resume", profile.DeleteResume)
 	priv.POST("/profile/resume/read", quota(d.DB, plans.ResumeRead), profile.ReadResume)
+	priv.GET("/followups", follow.Due)
+	priv.GET("/jobs/:id/follow-up", follow.Get)
+	priv.POST("/jobs/:id/follow-up", follow.Sent)
+	answers := &handlers.AnswersHandler{DB: d.DB}
+	priv.GET("/answers", answers.List)
+	priv.POST("/answers", answers.Save)
+	priv.PATCH("/answers/:id", answers.Update)
+	priv.DELETE("/answers/:id", answers.Delete)
+	priv.GET("/resumes", profile.ListResumes)
+	priv.POST("/resumes", quota(d.DB, plans.ResumeRead), profile.AddResume)
+	priv.PUT("/resumes/:id", quota(d.DB, plans.ResumeRead), profile.ReplaceResume)
+	priv.PATCH("/resumes/:id", profile.UpdateResume)
+	priv.DELETE("/resumes/:id", profile.DeleteResume)
+	priv.GET("/resumes/:id/file", profile.DownloadResume)
+	priv.POST("/resumes/:id/read", quota(d.DB, plans.ResumeRead), profile.ReadResume)
 
 	prefs := &handlers.PreferencesHandler{DB: d.DB}
 	priv.GET("/preferences", prefs.Get)
@@ -135,6 +151,9 @@ func New(d Deps) *gin.Engine {
 	priv.DELETE("/hidden-companies/:id", prefs.Unhide)
 	// The daily email's unsubscribe link (no session).
 	api.POST("/email/unsubscribe", handlers.Unsubscribe(d.DB))
+	// Answers to the "did they reply?" email (signed links, no session).
+	api.GET("/email/reply", follow.ReplyInfo)
+	api.POST("/email/reply", follow.Reply)
 
 	jobs := &handlers.JobsHandler{DB: d.DB}
 	priv.GET("/jobs", jobs.List)

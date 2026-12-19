@@ -10,6 +10,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/plans"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume/pick"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -103,8 +104,7 @@ func (h *ExtensionHandler) JobOptions(c *gin.Context) {
 		return
 	}
 	resumeName := ""
-	var r models.Resume
-	if err := h.DB.WithContext(ctx).Select("file_name").Where("user_id = ?", uid(c)).First(&r).Error; err == nil {
+	if r, err := pick.ForJob(ctx, h.DB, uid(c), id); err == nil {
 		resumeName = r.FileName
 	}
 	c.JSON(http.StatusOK, gin.H{

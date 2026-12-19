@@ -135,6 +135,7 @@ func userTables() []any {
 		&models.PromoRedemption{},
 		&models.RegionRequest{},
 		&models.HiddenCompany{},
+		&models.SavedAnswer{},
 		&models.ClaudeUsage{},
 		&models.ExpiredJob{},
 		&models.InterviewPrep{},

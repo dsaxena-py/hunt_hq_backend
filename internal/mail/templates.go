@@ -44,11 +44,15 @@ type email struct {
 	Unsubscribe     string // link in the footer
 }
 
-// JobRow is one job in a list email.
+// JobRow is one job in a list email. Links are answer buttons under it.
 type JobRow struct {
 	Title, Meta, URL string
 	Tags             []string
+	Links            []Link
 }
+
+// Link is a labelled link in an email.
+type Link struct{ Label, URL string }
 
 type fact struct{ Label, Value string }
 type button struct{ Label, URL string }
@@ -224,6 +228,58 @@ func DigestEmail(appURL, to, firstName string, jobs []JobRow, total int, unsubsc
 		fmt.Fprintf(&b, "%s\n\n", more)
 	}
 	fmt.Fprintf(&b, "Open your board: %s\n\nHunt HQ\n%s\n\nUnsubscribe from this daily email: %s\n", board, SiteURL, unsubscribe)
+	return Message{To: to, Subject: subject, Text: b.String(), HTML: html, Headers: map[string]string{
+		"List-Unsubscribe":      "<" + oneClick + ">",
+		"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+	}}, nil
+}
+
+// CheckinEmail asks whether companies replied to applications sent about
+// five days ago. Each job has answer buttons; they open a page that asks
+// before saving anything (mail scanners open links).
+func CheckinEmail(appURL, to, firstName string, jobs []JobRow, unsubscribe, oneClick string) (Message, error) {
+	subject := "Did they reply?"
+	if len(jobs) == 1 {
+		subject = fmt.Sprintf("Did %s reply?", strings.SplitN(jobs[0].Meta, " · ", 2)[0])
+		if len([]rune(subject)) > 80 {
+			subject = "Did they reply?"
+		}
+	}
+	noun := "these applications"
+	if len(jobs) == 1 {
+		noun = "this application"
+	}
+	e := email{
+		AppURL:      appURL,
+		Subject:     subject,
+		Preheader:   "A quick check on your applications from last week. One tap each.",
+		Eyebrow:     "Checking in",
+		Title:       "Did they reply?",
+		TitleAccent: "One tap each.",
+		Greeting:    greeting(firstName),
+		Paragraphs: []template.HTML{
+			template.HTML("It&rsquo;s been about five days since you sent " + noun + ". Tell us where things stand and we&rsquo;ll keep your pipeline and weekly report up to date."),
+			"No reply yet is normal. Hunt HQ will remind you when it&rsquo;s a good time to follow up, with a note you can send.",
+		},
+		Jobs:        jobs,
+		Button:      &button{Label: "Open your pipeline", URL: appURL + "/pipeline"},
+		Footer:      "You’re getting this because you applied to jobs through Hunt HQ. You can turn these emails off on the Searches page in Hunt HQ, or unsubscribe below.",
+		Unsubscribe: unsubscribe,
+	}
+	html, err := e.render()
+	if err != nil {
+		return Message{}, err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n\nIt's been about five days since you sent %s. Did they reply?\n\n", e.Greeting, noun)
+	for _, j := range jobs {
+		fmt.Fprintf(&b, "%s\n%s\n", j.Title, j.Meta)
+		for _, l := range j.Links {
+			fmt.Fprintf(&b, "  %s: %s\n", l.Label, l.URL)
+		}
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "Open your pipeline: %s/pipeline\n\nHunt HQ\n%s\n\nUnsubscribe from these emails: %s\n", appURL, SiteURL, unsubscribe)
 	return Message{To: to, Subject: subject, Text: b.String(), HTML: html, Headers: map[string]string{
 		"List-Unsubscribe":      "<" + oneClick + ">",
 		"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",

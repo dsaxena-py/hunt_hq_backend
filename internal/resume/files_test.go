@@ -11,6 +11,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/database"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/files"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume/pick"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -80,20 +81,26 @@ func TestSaveInBucket(t *testing.T) {
 	}
 	first := got.FileKey
 
-	// A new upload replaces the file and removes the old one.
+	if !got.IsDefault {
+		t.Fatal("the first resume should be the default")
+	}
+
+	// A new upload for the same resume replaces the file and removes the old one.
 	time.Sleep(time.Millisecond)
-	if err := s.Save(ctx, upload(u, "cv2.pdf"), []byte("%PDF-1 two")); err != nil {
+	again := upload(u, "cv2.pdf")
+	again.ID = got.ID
+	if err := s.Save(ctx, again, []byte("%PDF-1 two")); err != nil {
 		t.Fatal(err)
 	}
 	db.Where("user_id = ?", u.ID).First(&got)
-	if got.FileKey == first || got.FileName != "cv2.pdf" {
-		t.Fatalf("not replaced: %q %q", got.FileKey, got.FileName)
+	if got.FileKey == first || got.FileName != "cv2.pdf" || !got.IsDefault {
+		t.Fatalf("not replaced: %q %q default %v", got.FileKey, got.FileName, got.IsDefault)
 	}
 	if keys := fake.Keys("hunt"); len(keys) != 1 || keys[0] != got.FileKey {
 		t.Fatalf("bucket = %v", keys)
 	}
 
-	if err := s.Remove(ctx, u.ID); err != nil {
+	if err := s.Remove(ctx, u.ID, got.ID); err != nil {
 		t.Fatal(err)
 	}
 	var n int64
@@ -149,5 +156,62 @@ func TestMoveToBucket(t *testing.T) {
 	}
 	if n, err := s.MoveToBucket(ctx); n != 0 || err != nil {
 		t.Fatalf("second move = %d, %v", n, err)
+	}
+}
+
+func TestSeveralResumes(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	s := &Service{DB: db}
+	u := testUser(t, db, "resume-several@example.com")
+	t.Cleanup(func() {
+		db.Where("user_id = ?", u.ID).Delete(&models.Job{})
+		db.Where("user_id = ?", u.ID).Delete(&models.SearchQuery{})
+	})
+
+	a, b := upload(u, "pm.pdf"), upload(u, "data.pdf")
+	b.Name = "Data"
+	if err := s.Save(ctx, a, []byte("%PDF-1 a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(ctx, b, []byte("%PDF-1 b")); err != nil {
+		t.Fatal(err)
+	}
+	if !a.IsDefault || b.IsDefault {
+		t.Fatalf("defaults: a %v b %v", a.IsDefault, b.IsDefault)
+	}
+
+	// A search using b: its jobs use b; other jobs use the default.
+	q := models.SearchQuery{UserID: u.ID, Role: "analyst", Query: "analyst", Enabled: true, ResumeID: &b.ID}
+	db.Create(&q)
+	j1 := models.Job{UserID: u.ID, Title: "Analyst", Company: "X", DedupeKey: "several-1", SearchQueryID: &q.ID}
+	j2 := models.Job{UserID: u.ID, Title: "PM", Company: "Y", DedupeKey: "several-2"}
+	db.Create(&j1)
+	db.Create(&j2)
+	if r, err := pick.ForJob(ctx, db, u.ID, j1.ID); err != nil || r.ID != b.ID {
+		t.Fatalf("job 1 resume = %v, %v", r, err)
+	}
+	if r, err := pick.ForJob(ctx, db, u.ID, j2.ID); err != nil || r.ID != a.ID {
+		t.Fatalf("job 2 resume = %v, %v", r, err)
+	}
+
+	// Making b the default moves the flag.
+	if err := s.SetDefault(ctx, u.ID, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := pick.Default(ctx, db, u.ID); r.ID != b.ID {
+		t.Fatalf("default = %d, want %d", r.ID, b.ID)
+	}
+
+	// Removing the default promotes the other and frees the search.
+	if err := s.Remove(ctx, u.ID, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := pick.Default(ctx, db, u.ID); r == nil || r.ID != a.ID || !r.IsDefault {
+		t.Fatalf("after remove default = %+v", r)
+	}
+	db.First(&q, q.ID)
+	if q.ResumeID != nil {
+		t.Fatalf("search still points at removed resume %d", *q.ResumeID)
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/claude"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume/pick"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/visa"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -75,10 +76,12 @@ func (s *Service) Start(ctx context.Context, userID, jobID uint) (*models.Interv
 	if err := db.Where("user_id = ?", userID).First(&job, jobID).Error; err != nil {
 		return nil, err
 	}
-	var r models.Resume
-	hasResume := db.Omit("data").Where("user_id = ? AND parse_status = ?", userID, models.ResumeParsed).
-		Limit(1).Find(&r).RowsAffected > 0
+	r, err := pick.ForJob(ctx, s.DB, userID, jobID)
+	if err != nil && !errors.Is(err, pick.ErrNone) {
+		return nil, err
+	}
 	in := Input{Title: job.Title, Company: job.Company, JobText: jobText(job)}
+	hasResume := r != nil && r.ParseStatus == models.ResumeParsed
 	if hasResume {
 		doc := r.Parsed.Data()
 		in.Skills, in.Entries = doc.Skills, Entries(doc)
@@ -96,7 +99,7 @@ func (s *Service) Start(ctx context.Context, userID, jobID uint) (*models.Interv
 	s.mu.Unlock()
 
 	prep := models.InterviewPrep{UserID: userID, JobID: jobID, Status: models.PrepPreparing, UsedResume: len(in.Entries) > 0}
-	err := db.Clauses(clause.OnConflict{
+	err = db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}, {Name: "job_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"updated_at", "status", "error", "used_resume"}),
 	}).Create(&prep).Error

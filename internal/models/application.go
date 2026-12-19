@@ -29,6 +29,7 @@ const (
 	AnswerProfile = "profile" // filled from the user's profile
 	AnswerAI      = "ai"      // written by Claude
 	AnswerUser    = "user"    // typed or edited by the user
+	AnswerBank    = "bank"    // from the user's answer bank
 	AnswerNone    = ""        // not filled yet
 )
 

@@ -68,6 +68,7 @@
         <a href="{{$j.URL}}" style="font-size:16px;line-height:22px;font-weight:600;color:#1f1c19;text-decoration:none;">{{$j.Title}}</a>
         <div style="margin-top:3px;font-size:14px;line-height:20px;color:#625b52;">{{$j.Meta}}</div>
         {{if $j.Tags}}<div style="margin-top:8px;">{{range $j.Tags}}<span style="display:inline-block;margin:0 6px 4px 0;padding:3px 10px;border-radius:999px;background:#f6efe8;border:1px solid #ecdccd;font-size:12px;line-height:16px;color:#8a5634;">{{.}}</span>{{end}}</div>{{end}}
+        {{if $j.Links}}<div style="margin-top:10px;">{{range $j.Links}}<a href="{{.URL}}" style="display:inline-block;margin:0 6px 6px 0;padding:7px 14px;border-radius:999px;background:#ffffff;border:1px solid #d9d2c7;font-size:13px;line-height:18px;font-weight:600;color:#1f1c19;text-decoration:none;">{{.Label}}</a>{{end}}</div>{{end}}
       </td></tr>
     {{end}}
     </table>

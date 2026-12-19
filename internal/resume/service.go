@@ -13,6 +13,7 @@ import (
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/files"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume/pick"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -60,17 +61,18 @@ func (s *Service) release(key string) {
 	s.mu.Unlock()
 }
 
-// StartParse reads the user's resume in the background. version is the
-// resume's upload time; if a newer file is uploaded meanwhile, this result is dropped.
-func (s *Service) StartParse(userID uint, version time.Time) {
+// StartParse reads one of the user's resumes in the background. version is
+// the resume's upload time; if a newer file is uploaded meanwhile, this
+// result is dropped.
+func (s *Service) StartParse(userID, resumeID uint, version time.Time) {
 	if s.AI == nil {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		if err := s.Parse(ctx, userID, version); err != nil {
-			log.Printf("resume parse (user %d): %v", userID, err)
+		if err := s.Parse(ctx, userID, resumeID, version); err != nil {
+			log.Printf("resume parse (user %d, resume %d): %v", userID, resumeID, err)
 		}
 	}()
 }
@@ -82,27 +84,28 @@ func (s *Service) ResumePending(ctx context.Context) error {
 		return nil
 	}
 	var rs []models.Resume
-	err := s.DB.WithContext(ctx).Select("user_id", "created_at").
+	err := s.DB.WithContext(ctx).Select("id", "user_id", "created_at").
 		Where("parse_status IS NULL OR parse_status IN ?", []string{"", models.ResumeParsing}).Find(&rs).Error
 	if err != nil {
 		return err
 	}
 	for _, r := range rs {
-		if err := s.DB.WithContext(ctx).Model(&models.Resume{}).Where("user_id = ?", r.UserID).
+		if err := s.DB.WithContext(ctx).Model(&models.Resume{}).Where("id = ?", r.ID).
 			Update("parse_status", models.ResumeParsing).Error; err != nil {
 			return err
 		}
-		s.StartParse(r.UserID, r.CreatedAt)
+		s.StartParse(r.UserID, r.ID, r.CreatedAt)
 	}
 	return nil
 }
 
-// Parse reads the resume now and fills in empty profile fields from it.
-func (s *Service) Parse(ctx context.Context, userID uint, version time.Time) error {
+// Parse reads one resume now; for the default resume it also fills in
+// empty profile fields from it.
+func (s *Service) Parse(ctx context.Context, userID, resumeID uint, version time.Time) error {
 	ctx = usage.For(ctx, userID, usage.ResumeParse)
 	db := s.DB.WithContext(ctx)
 	var r models.Resume
-	if err := db.Where("user_id = ? AND created_at = ?", userID, version).First(&r).Error; err != nil {
+	if err := db.Where("user_id = ? AND id = ? AND created_at = ?", userID, resumeID, version).First(&r).Error; err != nil {
 		return err
 	}
 	var p *Parsed
@@ -118,15 +121,17 @@ func (s *Service) Parse(ctx context.Context, userID uint, version time.Time) err
 	} else {
 		update["parsed"] = datatypes.NewJSONType(clean(p.Doc))
 	}
-	res := db.Model(&models.Resume{}).Where("user_id = ? AND created_at = ?", userID, version).Updates(update)
+	res := db.Model(&models.Resume{}).Where("id = ? AND created_at = ?", resumeID, version).Updates(update)
 	if res.Error != nil {
 		return res.Error
 	}
 	if err != nil || res.RowsAffected == 0 {
 		return err
 	}
-	if err := s.prefill(ctx, userID, p.Facts); err != nil {
-		return err
+	if r.IsDefault {
+		if err := s.prefill(ctx, userID, p.Facts); err != nil {
+			return err
+		}
 	}
 	// Score the user's jobs against the new resume.
 	return match.RescoreUser(ctx, s.DB, userID)
@@ -183,9 +188,9 @@ func (s *Service) StartReview(ctx context.Context, userID, jobID uint) (*models.
 	if err := db.Where("user_id = ?", userID).First(&job, jobID).Error; err != nil {
 		return nil, err
 	}
-	var r models.Resume
-	if err := db.Omit("data").Where("user_id = ?", userID).First(&r).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	r, err := pick.ForJob(ctx, s.DB, userID, jobID)
+	if err != nil {
+		if errors.Is(err, pick.ErrNone) {
 			return nil, ErrNoResume
 		}
 		return nil, err
@@ -202,7 +207,7 @@ func (s *Service) StartReview(ctx context.Context, userID, jobID uint) (*models.
 		return nil, ErrBusy
 	}
 	rev := models.ResumeReview{UserID: userID, JobID: jobID, Status: models.ReviewAnalyzing, ResumeVersion: r.CreatedAt}
-	err := db.Clauses(clause.OnConflict{
+	err = db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}, {Name: "job_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"updated_at", "status", "error", "resume_version", "analysis", "selection"}),
 	}).Create(&rev).Error

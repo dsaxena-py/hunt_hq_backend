@@ -13,6 +13,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/docx"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume/pick"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -70,11 +71,11 @@ func (s *Service) RequireComplete(ctx context.Context, userID uint) error {
 
 // HasTailored reports whether the user finalized a tailored resume for the job.
 func (s *Service) HasTailored(ctx context.Context, userID, jobID uint) bool {
-	var r models.Resume
-	if err := s.DB.WithContext(ctx).Omit("data").Where("user_id = ?", userID).First(&r).Error; err != nil {
+	r, err := pick.ForJob(ctx, s.DB, userID, jobID)
+	if err != nil {
 		return false
 	}
-	return s.tailoredResume(ctx, models.Job{ID: jobID, UserID: userID}, &r) != nil
+	return s.tailoredResume(ctx, models.Job{ID: jobID, UserID: userID}, r) != nil
 }
 
 // AutoApply is the user's go-ahead to apply to one job through the browser
@@ -208,16 +209,16 @@ func (s *Service) Report(ctx context.Context, userID, appID uint, status, note s
 
 // ResumeFile is the resume the extension attaches for an application.
 func (s *Service) ResumeFile(ctx context.Context, app *models.Application) (data []byte, name, contentType string, err error) {
-	var r models.Resume
-	if err := s.DB.WithContext(ctx).Where("user_id = ?", app.UserID).First(&r).Error; err != nil {
+	r, err := s.jobResume(ctx, app.UserID, app.JobID)
+	if err != nil {
 		return nil, "", "", err
 	}
 	if app.ResumeChoice == models.ResumeTailored {
-		if pdf := s.tailoredResume(ctx, models.Job{ID: app.JobID, UserID: app.UserID}, &r); pdf != nil {
+		if pdf := s.tailoredResume(ctx, models.Job{ID: app.JobID, UserID: app.UserID}, r); pdf != nil {
 			return pdf, fileBase(r.Parsed.Data().Name, r.FileName) + ".pdf", "application/pdf", nil
 		}
 	}
-	data, err = resume.Load(ctx, s.Files, &r)
+	data, err = resume.Load(ctx, s.Files, r)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -237,7 +238,7 @@ func (s *Service) CoverLetterFile(ctx context.Context, app *models.Application) 
 	if strings.TrimSpace(app.CoverLetter) == "" {
 		return nil, "", errors.New("this application has no cover letter")
 	}
-	a, _, err := s.loadApplicant(ctx, app.UserID)
+	a, err := s.loadApplicant(ctx, app.UserID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -289,7 +290,11 @@ func (s *Service) Resolve(ctx context.Context, app *models.Application, fields [
 	if len(fields) > maxPageFields {
 		return nil, fmt.Errorf("at most %d fields", maxPageFields)
 	}
-	applicant, res, err := s.loadApplicant(ctx, app.UserID)
+	applicant, err := s.loadApplicant(ctx, app.UserID)
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.jobResume(ctx, app.UserID, app.JobID)
 	if err != nil {
 		return nil, err
 	}
@@ -354,17 +359,16 @@ func (s *Service) Resolve(ctx context.Context, app *models.Application, fields [
 	}
 
 	FillFromProfile(answers, applicant)
-
-	// Checkboxes that agree to something are the user's call.
-	consent := func(q models.Answer) bool {
-		l := strings.ToLower(q.Label)
-		return len(q.Options) <= 1 && (strings.Contains(l, "agree") || strings.Contains(l, "consent") ||
-			strings.Contains(l, "acknowledge") || strings.Contains(l, "certify") || strings.Contains(l, "privacy"))
+	if bank, err := LoadBank(ctx, s.DB, app.UserID); err == nil {
+		countUses(ctx, s.DB, bank.Fill(answers))
+	} else {
+		return nil, err
 	}
 
+	// Checkboxes that agree to something are the user's call.
 	var open []models.Answer
 	for _, q := range answers {
-		if q.Value == "" && !q.Sensitive && q.Type != models.FieldFile && !consent(q) {
+		if q.Value == "" && !q.Sensitive && q.Type != models.FieldFile && !isConsent(q) {
 			open = append(open, q)
 		}
 	}
@@ -401,7 +405,7 @@ func (s *Service) Resolve(ctx context.Context, app *models.Application, fields [
 			switch {
 			case q.Sensitive:
 				v.Note = "Only you can answer this; add your answer under Self-identification in your profile."
-			case consent(q):
+			case isConsent(q):
 				v.Note = "Read this and tick it yourself."
 			case q.Type == models.FieldFile:
 				v.Note = "Attach this file yourself."

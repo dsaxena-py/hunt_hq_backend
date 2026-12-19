@@ -7,6 +7,7 @@ import (
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/companies"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/digest"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/followup"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -20,16 +21,17 @@ type PreferencesHandler struct {
 
 type preferences struct {
 	DigestEmail  bool                   `json:"digest_email"`
+	CheckinEmail bool                   `json:"checkin_email"`
 	HideStaffing bool                   `json:"hide_staffing"`
 	Hidden       []models.HiddenCompany `json:"hidden_companies"`
 }
 
 func (h *PreferencesHandler) load(ctx context.Context, userID uint) (*preferences, error) {
 	var u models.User
-	if err := h.DB.WithContext(ctx).Select("digest_email", "hide_staffing").First(&u, userID).Error; err != nil {
+	if err := h.DB.WithContext(ctx).Select("digest_email", "checkin_email", "hide_staffing").First(&u, userID).Error; err != nil {
 		return nil, err
 	}
-	p := &preferences{DigestEmail: u.DigestEmail, HideStaffing: u.HideStaffing, Hidden: []models.HiddenCompany{}}
+	p := &preferences{DigestEmail: u.DigestEmail, CheckinEmail: u.CheckinEmail, HideStaffing: u.HideStaffing, Hidden: []models.HiddenCompany{}}
 	err := h.DB.WithContext(ctx).Where("user_id = ?", userID).Order("lower(name)").Find(&p.Hidden).Error
 	return p, err
 }
@@ -44,10 +46,11 @@ func (h *PreferencesHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, p)
 }
 
-// Update: PATCH /preferences {digest_email?, hide_staffing?}
+// Update: PATCH /preferences {digest_email?, checkin_email?, hide_staffing?}
 func (h *PreferencesHandler) Update(c *gin.Context) {
 	var req struct {
 		DigestEmail  *bool `json:"digest_email"`
+		CheckinEmail *bool `json:"checkin_email"`
 		HideStaffing *bool `json:"hide_staffing"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -57,6 +60,9 @@ func (h *PreferencesHandler) Update(c *gin.Context) {
 	set := map[string]any{}
 	if req.DigestEmail != nil {
 		set["digest_email"] = *req.DigestEmail
+	}
+	if req.CheckinEmail != nil {
+		set["checkin_email"] = *req.CheckinEmail
 	}
 	if req.HideStaffing != nil {
 		set["hide_staffing"] = *req.HideStaffing
@@ -132,28 +138,40 @@ func (h *PreferencesHandler) Unhide(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// Unsubscribe turns off the daily email for the token's user, without a
-// session: POST /email/unsubscribe?t=TOKEN (or {"token"}). Mail apps' one-
-// click unsubscribe posts here too, through the dashboard.
+// Unsubscribe turns off an email for the token's user, without a session:
+// POST /email/unsubscribe?t=TOKEN[&list=checkin] (or {"token", "list"}).
+// The list is the daily email unless it says "checkin" (the reply check).
+// Mail apps' one-click unsubscribe posts here too, through the dashboard.
 func Unsubscribe(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token := c.Query("t")
+		var req struct {
+			Token string `json:"token"`
+			List  string `json:"list"`
+		}
+		_ = c.ShouldBindJSON(&req)
+		token, list := c.Query("t"), c.Query("list")
 		if token == "" {
-			var req struct {
-				Token string `json:"token"`
-			}
-			_ = c.ShouldBindJSON(&req)
 			token = req.Token
 		}
-		ok, err := digest.Unsubscribe(c.Request.Context(), db, strings.TrimSpace(token))
+		if list == "" {
+			list = req.List
+		}
+		token = strings.TrimSpace(token)
+		var ok bool
+		var err error
+		if list == "checkin" {
+			ok, err = followup.Unsubscribe(c.Request.Context(), db, token)
+		} else {
+			ok, err = digest.Unsubscribe(c.Request.Context(), db, token)
+		}
 		if err != nil {
 			dbError(c, err)
 			return
 		}
 		if !ok {
-			c.JSON(http.StatusNotFound, gin.H{"error": "This unsubscribe link isn't valid. Turn the daily email off on your profile instead."})
+			c.JSON(http.StatusNotFound, gin.H{"error": "This unsubscribe link isn't valid. Turn the email off on the Searches page in Hunt HQ instead."})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"unsubscribed": true})
+		c.JSON(http.StatusOK, gin.H{"unsubscribed": true, "list": list})
 	}
 }

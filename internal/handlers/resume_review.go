@@ -9,6 +9,7 @@ import (
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/resume/pick"
 	"github.com/gin-gonic/gin"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -21,6 +22,9 @@ type ResumeReviewHandler struct {
 }
 
 type resumeInfo struct {
+	// ID and Name tell which of the user's resumes this job uses.
+	ID          uint   `json:"id"`
+	Name        string `json:"name"`
 	FileName    string `json:"file_name"`
 	ParseStatus string `json:"parse_status"`
 	ParseError  string `json:"parse_error,omitempty"`
@@ -56,11 +60,11 @@ func (h *ResumeReviewHandler) load(c *gin.Context) (*models.Resume, *models.Resu
 		dbError(c, gorm.ErrRecordNotFound)
 		return nil, nil, 0, false
 	}
-	var r *models.Resume
-	var res models.Resume
-	if err := db.Omit("data").Where("user_id = ?", uid(c)).First(&res).Error; err == nil {
-		r = &res
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+	r, err := pick.ForJob(c.Request.Context(), h.DB, uid(c), id)
+	if errors.Is(err, pick.ErrNone) {
+		r, err = nil, nil
+	}
+	if err != nil {
 		dbError(c, err)
 		return nil, nil, 0, false
 	}
@@ -78,7 +82,7 @@ func (h *ResumeReviewHandler) load(c *gin.Context) (*models.Resume, *models.Resu
 func (h *ResumeReviewHandler) respond(c *gin.Context, status int, r *models.Resume, rev *models.ResumeReview, jobID uint) {
 	out := reviewResponse{AIEnabled: h.Resume.Enabled(), Review: rev, Running: h.Resume.Reviewing(uid(c), jobID)}
 	if r != nil {
-		out.Resume = &resumeInfo{FileName: r.FileName, ParseStatus: r.ParseStatus, ParseError: r.ParseError}
+		out.Resume = &resumeInfo{ID: r.ID, Name: r.Name, FileName: r.FileName, ParseStatus: r.ParseStatus, ParseError: r.ParseError}
 		if r.ParseStatus == models.ResumeParsed {
 			d := r.Parsed.Data()
 			out.Original = &d
@@ -181,8 +185,11 @@ func (h *ResumeReviewHandler) PDF(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
-	var r models.Resume
-	if err := db.Omit("data").Where("user_id = ?", uid(c)).First(&r).Error; err != nil {
+	r, err := pick.ForJob(c.Request.Context(), h.DB, uid(c), id)
+	if errors.Is(err, pick.ErrNone) {
+		err = gorm.ErrRecordNotFound
+	}
+	if err != nil {
 		dbError(c, err)
 		return
 	}

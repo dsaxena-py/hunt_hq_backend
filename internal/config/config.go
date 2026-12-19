@@ -53,7 +53,8 @@ type Config struct {
 	// WatchInterval is how often watched companies' boards are checked; 0 turns it off.
 	WatchInterval time.Duration
 	// DigestInterval is how often due daily emails are looked for (they go
-	// out around 8am in each user's market); 0 turns them off.
+	// out around 8am in each user's market), and the "did they reply?"
+	// check-ins (around 9am); 0 turns both off.
 	DigestInterval time.Duration
 	// BoardsBaseURL points the Greenhouse, Lever and Ashby board readers at a
 	// stand-in server (tests only).
