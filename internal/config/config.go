@@ -130,10 +130,10 @@ func Load() (*Config, error) {
 		AdminEmails:       emailList(os.Getenv("ADMIN_EMAILS")),
 		AppURL:            strings.TrimRight(getEnv("APP_URL", "http://localhost:3000"), "/"),
 		Mail: MailConfig{
-			Host:     os.Getenv("SMTP_HOST"),
+			Host:     strings.TrimSpace(os.Getenv("SMTP_HOST")),
 			Port:     getEnvInt("SMTP_PORT", 587),
-			Username: os.Getenv("SMTP_USERNAME"),
-			Password: os.Getenv("SMTP_PASSWORD"),
+			Username: strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
+			Password: strings.TrimSpace(os.Getenv("SMTP_PASSWORD")),
 			From:     getEnv("MAIL_FROM", "Hunt HQ <no-reply@hunthq.tech>"),
 		},
 		DB: DBConfig{

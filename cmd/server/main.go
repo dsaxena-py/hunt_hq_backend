@@ -149,6 +149,9 @@ func main() {
 	if cfg.Mail.Host != "" {
 		mailer = mail.SMTP{Host: cfg.Mail.Host, Port: cfg.Mail.Port, Username: cfg.Mail.Username,
 			Password: cfg.Mail.Password, From: cfg.Mail.From}
+		if cfg.Mail.Username == "" || cfg.Mail.Password == "" {
+			log.Printf("SMTP_HOST is set but SMTP_USERNAME or SMTP_PASSWORD is empty: the mail server will likely refuse emails")
+		}
 	} else if cfg.Env == "production" {
 		log.Printf("SMTP_HOST is not set: password reset emails won't be sent")
 	}
