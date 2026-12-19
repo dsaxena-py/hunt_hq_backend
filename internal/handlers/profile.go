@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/match"
 	"io"
 	"net/http"
 	"net/url"
@@ -279,6 +280,11 @@ func (h *ProfileHandler) Update(c *gin.Context) {
 		MinSalary:         req.MinSalary,
 		SalaryCurrency:    req.SalaryCurrency,
 	}
+	var before models.Profile
+	if err := h.DB.WithContext(c.Request.Context()).Select("years_experience").Where("user_id = ?", uid(c)).Limit(1).Find(&before).Error; err != nil {
+		dbError(c, err)
+		return
+	}
 	err := h.DB.WithContext(c.Request.Context()).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}},
 		UpdateAll: true,
@@ -287,7 +293,15 @@ func (h *ProfileHandler) Update(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
+	// Years of experience feed the match score.
+	if !sameInt(before.YearsExperience, p.YearsExperience) {
+		match.StartRescore(h.DB, uid(c))
+	}
 	h.Get(c)
+}
+
+func sameInt(a, b *int) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
 
 var resumeTypes = map[string]string{

@@ -39,6 +39,15 @@ type email struct {
 	Note            template.HTML
 	FallbackURL     string
 	Footer          string
+	Jobs            []JobRow
+	More            string // under the job list, e.g. "and 4 more on your board"
+	Unsubscribe     string // link in the footer
+}
+
+// JobRow is one job in a list email.
+type JobRow struct {
+	Title, Meta, URL string
+	Tags             []string
 }
 
 type fact struct{ Label, Value string }
@@ -160,4 +169,63 @@ Hunt HQ
 %s
 `, e.Greeting, trialDays, ends, start, SiteURL)
 	return Message{To: to, Subject: e.Subject, Text: text, HTML: html}, nil
+}
+
+// DigestEmail is the daily email of new matches. jobs are the best ones
+// (already cut to the most worth listing), total how many are new in all.
+func DigestEmail(appURL, to, firstName string, jobs []JobRow, total int, unsubscribe, oneClick string) (Message, error) {
+	noun := "jobs"
+	if total == 1 {
+		noun = "job"
+	}
+	subject := fmt.Sprintf("%d new %s for you today", total, noun)
+	if len(jobs) > 0 {
+		subject = fmt.Sprintf("%d new %s for you, including %s", total, noun, jobs[0].Title)
+		if len([]rune(subject)) > 90 {
+			subject = fmt.Sprintf("%d new %s for you today", total, noun)
+		}
+	}
+	more := ""
+	if extra := total - len(jobs); extra > 0 {
+		more = fmt.Sprintf("And %d more on your board.", extra)
+	}
+	board := appURL + "/"
+	e := email{
+		AppURL:      appURL,
+		Subject:     subject,
+		Preheader:   "Your new matches, best first. Open your board to apply or skip.",
+		Eyebrow:     "Your morning matches",
+		Title:       fmt.Sprintf("%d new %s,", total, noun),
+		TitleAccent: "best matches first.",
+		Greeting:    greeting(firstName),
+		Paragraphs: []template.HTML{
+			"Here&rsquo;s what&rsquo;s new for your searches since your last email.",
+		},
+		Jobs:        jobs,
+		More:        more,
+		Button:      &button{Label: "Open your board", URL: board},
+		Footer:      "You’re getting this daily email because you have searches on Hunt HQ. You can turn it off on your profile, or unsubscribe below.",
+		Unsubscribe: unsubscribe,
+	}
+	html, err := e.render()
+	if err != nil {
+		return Message{}, err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n\nHere's what's new for your searches since your last email: %d new %s, best matches first.\n\n", e.Greeting, total, noun)
+	for _, j := range jobs {
+		fmt.Fprintf(&b, "%s\n%s\n", j.Title, j.Meta)
+		if len(j.Tags) > 0 {
+			fmt.Fprintf(&b, "%s\n", strings.Join(j.Tags, " · "))
+		}
+		fmt.Fprintf(&b, "%s\n\n", j.URL)
+	}
+	if more != "" {
+		fmt.Fprintf(&b, "%s\n\n", more)
+	}
+	fmt.Fprintf(&b, "Open your board: %s\n\nHunt HQ\n%s\n\nUnsubscribe from this daily email: %s\n", board, SiteURL, unsubscribe)
+	return Message{To: to, Subject: subject, Text: b.String(), HTML: html, Headers: map[string]string{
+		"List-Unsubscribe":      "<" + oneClick + ">",
+		"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+	}}, nil
 }

@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/dsaxena-py/hunt_hq_backend/internal/companies"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/visa"
 	"github.com/gin-gonic/gin"
@@ -16,19 +18,22 @@ type JobsHandler struct {
 
 var validStatuses = map[string]bool{
 	models.JobStatusNew: true, models.JobStatusReady: true,
-	models.JobStatusApplied: true, models.JobStatusSkipped: true,
+	models.JobStatusApplied: true, models.JobStatusSkipped: true, models.JobStatusSaved: true,
 }
 
-// List returns jobs, newest first.
-// Filters: status, route (auto|manual), work_site, ats, q (title/company search),
+// List returns jobs, newest first (sort=match: best match first).
+// Untouched jobs from hidden companies (and staffing agencies, when the user
+// hides them) are left out.
+// Filters: status (one, or several separated by commas), route (auto|manual), work_site, ats, q (title/company search),
 // visa (likely: the posting offers sponsorship or the employer has filed
 // H-1Bs, and the posting doesn't rule it out; open: the posting doesn't rule
 // it out), outcome (any: has an outcome; or one outcome).
 // Paging: limit (default 50, max 200), offset.
 func (h *JobsHandler) List(c *gin.Context) {
 	q := h.DB.WithContext(c.Request.Context()).Model(&models.Job{}).Where("user_id = ?", uid(c))
+	q = companies.Visible(q, uid(c))
 	if s := c.Query("status"); s != "" {
-		q = q.Where("status = ?", s)
+		q = q.Where("status IN ?", strings.Split(s, ","))
 	}
 	if r := c.Query("route"); r != "" {
 		q = q.Where("apply_route = ?", r)
@@ -61,9 +66,16 @@ func (h *JobsHandler) List(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
+	order := "posted_at DESC NULLS LAST, id DESC"
+	switch c.Query("sort") {
+	case "match":
+		order = "match_score DESC NULLS LAST, " + order
+	case "updated":
+		order = "updated_at DESC, id DESC"
+	}
 	var jobs []models.Job
 	err := q.Omit("description").
-		Order("posted_at DESC NULLS LAST, id DESC").
+		Order(order).
 		Limit(queryInt(c, "limit", 50, 200)).
 		Offset(queryInt(c, "offset", 0, 1<<30)).
 		Find(&jobs).Error
@@ -116,7 +128,7 @@ func (h *JobsHandler) Update(c *gin.Context) {
 		return
 	}
 	if req.Status != nil && !validStatuses[*req.Status] {
-		badRequest(c, "status must be one of: new, ready, applied, skipped")
+		badRequest(c, "status must be one of: new, saved, ready, applied, skipped")
 		return
 	}
 	if req.Outcome != nil && !models.ValidOutcome(*req.Outcome) {
@@ -146,6 +158,11 @@ func (h *JobsHandler) Update(c *gin.Context) {
 	}
 	if status != job.Status {
 		updates["status"] = status
+	}
+	// Moving a job back from applied (on the pipeline, say) means it
+	// wasn't sent after all.
+	if job.Status == models.JobStatusApplied && status != models.JobStatusApplied {
+		updates["applied_at"], updates["outcome"], updates["outcome_at"] = nil, models.OutcomeNone, nil
 	}
 	if status == models.JobStatusApplied && job.AppliedAt == nil {
 		updates["applied_at"] = now

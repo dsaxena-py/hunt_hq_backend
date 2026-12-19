@@ -31,5 +31,6 @@ func All() []any {
 		&PromoCode{},
 		&PromoRedemption{},
 		&RegionRequest{},
+		&HiddenCompany{},
 	}
 }

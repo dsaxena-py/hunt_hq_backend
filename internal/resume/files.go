@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/match"
 	"log"
 	"path/filepath"
 	"strings"
@@ -82,7 +83,8 @@ func (s *Service) Remove(ctx context.Context, userID uint) error {
 		return err
 	}
 	s.deleteFile(r.FileKey)
-	return nil
+	// Without a resume, jobs have no match score.
+	return match.RescoreUser(ctx, s.DB, userID)
 }
 
 // RemoveAll deletes every file the user has in the bucket (account deletion).

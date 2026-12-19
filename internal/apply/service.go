@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/companies"
 	"log"
 	"net/http"
 	"strings"
@@ -109,6 +110,9 @@ func (s *Service) Candidates(ctx context.Context, userID uint, jobIDs []uint) ([
 		Where("NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = jobs.id AND a.user_id = jobs.user_id AND a.status NOT IN ?)", []string{models.AppFailed})
 	if len(jobIDs) > 0 {
 		q = q.Where("id IN ?", jobIDs)
+	} else {
+		// Hidden companies' jobs aren't prepared unless asked for by id.
+		q = companies.Visible(q, userID)
 	}
 	limit := s.MaxPerRun
 	if limit <= 0 {

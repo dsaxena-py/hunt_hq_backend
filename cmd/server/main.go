@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/apply"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/companies"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/digest"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/match"
 	"log"
 	"net/http"
 	"os"
@@ -60,6 +63,14 @@ func main() {
 	if err := ingest.BackfillVisa(context.Background(), db); err != nil {
 		log.Printf("backfill visa: %v", err)
 	}
+	if err := companies.BackfillStaffing(context.Background(), db); err != nil {
+		log.Printf("backfill staffing: %v", err)
+	}
+	go func() {
+		if err := match.Backfill(context.Background(), db); err != nil {
+			log.Printf("backfill match scores: %v", err)
+		}
+	}()
 
 	svc := &ingest.Service{
 		DB:                db,
@@ -219,6 +230,11 @@ func main() {
 		}
 	} else if cfg.Env == "production" {
 		log.Printf("SMTP_HOST is not set: password reset emails won't be sent")
+	}
+
+	if cfg.DigestInterval > 0 {
+		digests := &digest.Service{DB: db, Mail: mailer, AppURL: cfg.AppURL}
+		go digests.Loop(rootCtx, cfg.DigestInterval)
 	}
 
 	srv := &http.Server{

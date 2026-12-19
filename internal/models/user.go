@@ -36,6 +36,27 @@ type User struct {
 	// IPCountry is the two-letter country of the address the user last
 	// used the app from (internal/region), "" when unknown.
 	IPCountry string `gorm:"not null;default:''" json:"-"`
+
+	// Preferences. DigestEmail: a daily email of new matches
+	// (internal/digest); on for new accounts. HideStaffing: leave staffing
+	// agencies' jobs off the board.
+	DigestEmail  bool `gorm:"not null;default:true" json:"-"`
+	HideStaffing bool `gorm:"not null;default:false" json:"-"`
+	// LastDigestAt is when the last daily email went out; jobs found since
+	// go in the next one.
+	LastDigestAt *time.Time `json:"-"`
+	// EmailToken signs the unsubscribe link in emails ("" until the first
+	// email that needs one).
+	EmailToken string `gorm:"index;not null;default:''" json:"-"`
+}
+
+// HiddenCompany is a company the user doesn't want on their board.
+type HiddenCompany struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UserID    uint      `gorm:"not null;uniqueIndex:idx_hidden_user_key,priority:1" json:"-"`
+	Name      string    `gorm:"not null" json:"name"`
+	Key       string    `gorm:"not null;uniqueIndex:idx_hidden_user_key,priority:2" json:"-"` // visa.Key(Name)
 }
 
 // Paid plans.

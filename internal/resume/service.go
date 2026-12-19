@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/match"
 	"log"
 	"strconv"
 	"strings"
@@ -124,7 +125,11 @@ func (s *Service) Parse(ctx context.Context, userID uint, version time.Time) err
 	if err != nil || res.RowsAffected == 0 {
 		return err
 	}
-	return s.prefill(ctx, userID, p.Facts)
+	if err := s.prefill(ctx, userID, p.Facts); err != nil {
+		return err
+	}
+	// Score the user's jobs against the new resume.
+	return match.RescoreUser(ctx, s.DB, userID)
 }
 
 // prefill copies resume facts into profile fields that are still empty.

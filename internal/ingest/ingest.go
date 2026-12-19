@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/companies"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/match"
 	"log"
 	"sync"
 	"time"
@@ -72,6 +74,8 @@ func (s *Service) StoreFromWatch(ctx context.Context, userID, watchID uint, jobs
 // returns the new ones.
 func (s *Service) store(ctx context.Context, userID uint, jobs []sources.Job, origin Origin, keep func(sources.Job, string) bool) ([]models.Job, error) {
 	var created []models.Job
+	var prof *match.Profile
+	profLoaded := false
 	for _, sj := range jobs {
 		if sj.Title == "" || sj.Company == "" {
 			continue
@@ -80,7 +84,15 @@ func (s *Service) store(ctx context.Context, userID uint, jobs []sources.Job, or
 		if keep != nil && !keep(sj, site) {
 			continue
 		}
-		j, err := s.storeOne(ctx, userID, sj, site, origin)
+		if !profLoaded {
+			// The resume, to score new jobs against; loaded once per call.
+			p, err := match.LoadProfile(ctx, s.DB, userID)
+			if err != nil {
+				return created, err
+			}
+			prof, profLoaded = p, true
+		}
+		j, err := s.storeOne(ctx, userID, sj, site, origin, prof)
 		if err != nil {
 			return created, err
 		}
@@ -91,7 +103,7 @@ func (s *Service) store(ctx context.Context, userID uint, jobs []sources.Job, or
 	return created, nil
 }
 
-func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, site string, origin Origin) (*models.Job, error) {
+func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, site string, origin Origin, prof *match.Profile) (*models.Job, error) {
 	key := DedupeKey(sj.Company, sj.Title, sj.Location)
 	opts := toModelOptions(sj.ApplyOptions)
 	route := func(company string, opts []models.ApplyOption) (string, string, string) {
@@ -109,6 +121,9 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sit
 		if existing.Description == "" && sj.Description != "" {
 			existing.Description = sj.Description
 			existing.VisaPosting, existing.VisaQuote = visa.Scan(sj.Description)
+			if prof != nil {
+				match.Fill(&existing, prof)
+			}
 			changed = true
 		}
 		if existing.WorkSite == "" && site != "" {
@@ -187,7 +202,9 @@ func (s *Service) storeOne(ctx context.Context, userID uint, sj sources.Job, sit
 		CompanyKey:     visa.Key(sj.Company),
 		VisaPosting:    visaSignal,
 		VisaQuote:      visaQuote,
+		Staffing:       companies.IsStaffing(sj.Company),
 	}
+	match.Fill(&j, prof)
 	if err := s.DB.WithContext(ctx).Create(&j).Error; err != nil {
 		return nil, err
 	}

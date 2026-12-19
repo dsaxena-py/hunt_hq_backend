@@ -12,6 +12,7 @@ const (
 	JobStatusReady   = "ready"   // application prepared, waiting for approval
 	JobStatusApplied = "applied" // submitted
 	JobStatusSkipped = "skipped" // user doesn't want it
+	JobStatusSaved   = "saved"   // shortlisted to apply to later
 )
 
 // Apply routes: whether Hunt HQ can submit the application itself.
@@ -85,6 +86,16 @@ type Job struct {
 	VisaQuote   string `gorm:"not null;default:''" json:"visa_quote,omitempty"`
 	// Sponsor is the employer's H-1B filing history, filled in by handlers.
 	Sponsor *SponsorEmployer `gorm:"-" json:"sponsor,omitempty"`
+
+	// MatchScore (0-100) is how well the job fits the user's resume
+	// (internal/match), nil without a parsed resume. MatchHits are the
+	// skills it asks for that the resume shows, MatchMissing the others.
+	MatchScore   *int                        `gorm:"index" json:"match_score"`
+	MatchHits    datatypes.JSONSlice[string] `gorm:"type:jsonb;not null;default:'[]'" json:"match_hits"`
+	MatchMissing datatypes.JSONSlice[string] `gorm:"type:jsonb;not null;default:'[]'" json:"match_missing"`
+	// Staffing: the employer looks like a staffing or recruiting agency
+	// (internal/companies).
+	Staffing bool `gorm:"not null;default:false" json:"staffing"`
 
 	// AppliedAt is when the job was marked applied (by the user or the extension).
 	AppliedAt *time.Time `gorm:"index" json:"applied_at,omitempty"`

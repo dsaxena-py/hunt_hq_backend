@@ -32,9 +32,11 @@
 
 <tr><td style="background:#fffdfa;border:1px solid #e6e1d9;border-radius:24px;overflow:hidden;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  {{if .Hero}}
   <tr><td style="padding:0;line-height:0;font-size:0;border-radius:24px 24px 0 0;overflow:hidden;">
     <img src="{{.Asset .Hero}}" width="598" alt="{{.HeroAlt}}" style="display:block;width:100%;max-width:598px;height:auto;border:0;border-radius:23px 23px 0 0;">
   </td></tr>
+  {{end}}
 
   <tr><td class="px" style="padding:36px 44px 8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;">
     <p style="margin:0 0 10px;font-size:12px;line-height:16px;letter-spacing:0.14em;text-transform:uppercase;font-weight:600;color:#a86d45;">{{.Eyebrow}}</p>
@@ -55,6 +57,21 @@
       </td>
     {{end}}
     </tr></table>
+  </td></tr>
+  {{end}}
+
+  {{if .Jobs}}
+  <tr><td class="px" style="padding:4px 44px 0;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    {{range $i, $j := .Jobs}}
+      <tr><td style="padding:14px 0;{{if $i}}border-top:1px solid #efeae3;{{end}}font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;">
+        <a href="{{$j.URL}}" style="font-size:16px;line-height:22px;font-weight:600;color:#1f1c19;text-decoration:none;">{{$j.Title}}</a>
+        <div style="margin-top:3px;font-size:14px;line-height:20px;color:#625b52;">{{$j.Meta}}</div>
+        {{if $j.Tags}}<div style="margin-top:8px;">{{range $j.Tags}}<span style="display:inline-block;margin:0 6px 4px 0;padding:3px 10px;border-radius:999px;background:#f6efe8;border:1px solid #ecdccd;font-size:12px;line-height:16px;color:#8a5634;">{{.}}</span>{{end}}</div>{{end}}
+      </td></tr>
+    {{end}}
+    </table>
+    {{if .More}}<p style="margin:6px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.55;color:#827a6f;">{{.More}}</p>{{end}}
   </td></tr>
   {{end}}
 
@@ -108,7 +125,7 @@
 <tr><td align="center" style="padding:24px 24px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#827a6f;">
   <p style="margin:0 0 8px;">{{.Footer}}</p>
   <p style="margin:0;">
-    <a href="{{.SiteURL}}" style="color:#827a6f;text-decoration:underline;">hunthq.tech</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="{{.AppURL}}/privacy" style="color:#827a6f;text-decoration:underline;">Privacy</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="{{.AppURL}}/terms" style="color:#827a6f;text-decoration:underline;">Terms</a>
+    <a href="{{.SiteURL}}" style="color:#827a6f;text-decoration:underline;">hunthq.tech</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="{{.AppURL}}/privacy" style="color:#827a6f;text-decoration:underline;">Privacy</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="{{.AppURL}}/terms" style="color:#827a6f;text-decoration:underline;">Terms</a>{{if .Unsubscribe}}&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="{{.Unsubscribe}}" style="color:#827a6f;text-decoration:underline;">Unsubscribe</a>{{end}}
   </p>
 </td></tr>
 

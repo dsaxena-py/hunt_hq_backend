@@ -52,6 +52,9 @@ type Config struct {
 	PrepareBatch      bool   // write the morning's applications through the Batch API (half price)
 	// WatchInterval is how often watched companies' boards are checked; 0 turns it off.
 	WatchInterval time.Duration
+	// DigestInterval is how often due daily emails are looked for (they go
+	// out around 8am in each user's market); 0 turns them off.
+	DigestInterval time.Duration
 	// BoardsBaseURL points the Greenhouse, Lever and Ashby board readers at a
 	// stand-in server (tests only).
 	BoardsBaseURL string
@@ -155,6 +158,7 @@ func Load() (*Config, error) {
 		AutoPrepare:          getEnvBool("AUTO_PREPARE", true),
 		PrepareBatch:         getEnvBool("PREPARE_BATCH", true),
 		WatchInterval:        getEnvDuration("WATCH_INTERVAL", 20*time.Minute),
+		DigestInterval:       getEnvDuration("DIGEST_INTERVAL", 10*time.Minute),
 		BoardsBaseURL:        os.Getenv("BOARDS_BASE_URL"),
 		ReportSchedule:       getEnvAllowEmpty("REPORT_SCHEDULE", "41 8 * * 1"),
 		AdminEmails:          emailList(os.Getenv("ADMIN_EMAILS")),

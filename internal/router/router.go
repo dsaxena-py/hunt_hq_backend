@@ -128,6 +128,14 @@ func New(d Deps) *gin.Engine {
 	priv.DELETE("/profile/resume", profile.DeleteResume)
 	priv.POST("/profile/resume/read", quota(d.DB, plans.ResumeRead), profile.ReadResume)
 
+	prefs := &handlers.PreferencesHandler{DB: d.DB}
+	priv.GET("/preferences", prefs.Get)
+	priv.PATCH("/preferences", prefs.Update)
+	priv.POST("/hidden-companies", prefs.Hide)
+	priv.DELETE("/hidden-companies/:id", prefs.Unhide)
+	// The daily email's unsubscribe link (no session).
+	api.POST("/email/unsubscribe", handlers.Unsubscribe(d.DB))
+
 	jobs := &handlers.JobsHandler{DB: d.DB}
 	priv.GET("/jobs", jobs.List)
 	priv.GET("/jobs/:id", jobs.Get)
