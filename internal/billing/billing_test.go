@@ -288,7 +288,7 @@ func TestSubscription(t *testing.T) {
 	// While subscribed, Checkout is refused.
 	o, _ := FindOffer(US, models.PlanPro, 1)
 	var ue UserError
-	if _, err := s.Checkout(ctx, &got, o); !errors.As(err, &ue) {
+	if _, err := s.Checkout(ctx, &got, o, nil); !errors.As(err, &ue) {
 		t.Errorf("checkout while subscribed: %v", err)
 	}
 
@@ -314,7 +314,7 @@ func TestCheckout(t *testing.T) {
 	ctx := context.Background()
 	u := newUser(t, db, "billing-checkout@example.com")
 	o, _ := FindOffer(US, models.PlanPro, 3)
-	url, err := s.Checkout(ctx, &u, o)
+	url, err := s.Checkout(ctx, &u, o, nil)
 	if err != nil || url == "" {
 		t.Fatalf("checkout: %q %v", url, err)
 	}
@@ -338,7 +338,7 @@ func TestCheckout(t *testing.T) {
 	}
 
 	in, _ := FindOffer(India, models.PlanStarter, 1)
-	if _, err := s.Checkout(ctx, &u, in); err != nil {
+	if _, err := s.Checkout(ctx, &u, in, nil); err != nil {
 		t.Fatal(err)
 	}
 	form = f.created[len(f.created)-1]
@@ -383,5 +383,100 @@ func TestInvoiceSubscription(t *testing.T) {
 	}
 	if got := invoiceSubscription(map[string]any{"subscription": "sub_8"}); got != "sub_8" {
 		t.Errorf("old shape: %q", got)
+	}
+}
+
+func TestPromo(t *testing.T) {
+	s, f, db := setup(t)
+	ctx := context.Background()
+	u := newUser(t, db, "billing-promo@example.com")
+	other := newUser(t, db, "billing-promo-2@example.com")
+	db.Where("code IN ?", []string{"FREE14", "ONCE", "OLD", "OFF"}).Delete(&models.PromoCode{})
+	past := time.Now().Add(-time.Hour)
+	codes := []models.PromoCode{
+		{Code: "FREE14", TrialDays: 14, Active: true},
+		{Code: "ONCE", TrialDays: 7, MaxUses: 1, Active: true},
+		{Code: "OLD", TrialDays: 14, Active: true, ExpiresAt: &past},
+		{Code: "OFF", TrialDays: 14, Active: false},
+	}
+	if err := db.Create(&codes).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.Where("promo_code_id IN ?", []uint{codes[0].ID, codes[1].ID}).Delete(&models.PromoRedemption{})
+		db.Delete(&codes)
+	})
+
+	var ue UserError
+	for code, msg := range map[string]string{"nope": "isn't valid", "OLD": "expired", "OFF": "isn't valid", "bad code!": "isn't valid"} {
+		if _, err := s.Promo(ctx, u.ID, code); !errors.As(err, &ue) || !strings.Contains(ue.Msg, msg) {
+			t.Errorf("Promo(%q) = %v, want %q", code, err, msg)
+		}
+	}
+	p, err := s.Promo(ctx, u.ID, " free14 ")
+	if err != nil || p.Code != "FREE14" {
+		t.Fatalf("Promo(free14) = %+v, %v", p, err)
+	}
+
+	// Not on one-time passes.
+	pass, _ := FindOffer(India, models.PlanPro, 1)
+	if _, err := s.Checkout(ctx, &u, pass, p); !errors.As(err, &ue) {
+		t.Errorf("promo on a pass: %v", err)
+	}
+	// On a subscription: free days first, card taken now.
+	o, _ := FindOffer(US, models.PlanStarter, 1)
+	if _, err := s.Checkout(ctx, &u, o, p); err != nil {
+		t.Fatal(err)
+	}
+	form := f.created[len(f.created)-1]
+	for k, v := range map[string]string{
+		"subscription_data[trial_period_days]": "14", "payment_method_collection": "always",
+		"subscription_data[trial_settings][end_behavior][missing_payment_method]": "cancel",
+		"metadata[promo]": "FREE14", "subscription_data[metadata][promo_id]": fmt.Sprint(p.ID),
+	} {
+		if form.Get(k) != v {
+			t.Errorf("%s = %q, want %q", k, form.Get(k), v)
+		}
+	}
+
+	// Checkout completes with nothing to pay yet; the plan runs through the trial.
+	subID := fmt.Sprintf("sub_promo_%d", u.ID)
+	trialEnd := time.Now().AddDate(0, 0, 14).Truncate(time.Second)
+	f.subs[subID] = subscription(subID, u.ID, models.PlanStarter, 1, "trialing", trialEnd)
+	sid := fmt.Sprintf("cs_promo_%d", u.ID)
+	f.sessions[sid] = map[string]any{
+		"id": sid, "object": "checkout.session", "mode": "subscription", "status": "complete",
+		"payment_status": "no_payment_required", "client_reference_id": fmt.Sprint(u.ID), "amount_total": 0,
+		"currency": "usd", "customer": "cus_1", "subscription": subID,
+		"metadata": map[string]any{"user_id": fmt.Sprint(u.ID), "plan": "starter", "months": "1", "region": US,
+			"promo": "FREE14", "promo_id": fmt.Sprint(p.ID)},
+	}
+	for range 2 { // a repeated event changes nothing
+		payload, sig := signed(t, "checkout.session.completed", map[string]any{"id": sid})
+		if err := s.HandleWebhook(ctx, payload, sig); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := reload(t, db, u.ID)
+	if got.Plan != models.PlanStarter || !got.PlanRenews || got.PlanUntil == nil || !got.PlanUntil.Equal(trialEnd.Add(Grace)) {
+		t.Fatalf("after promo checkout: %+v", got)
+	}
+	var pays []models.Payment
+	db.Where("user_id = ?", u.ID).Find(&pays)
+	if len(pays) != 1 || pays[0].Amount != 0 || !strings.Contains(pays[0].Note, "FREE14") {
+		t.Fatalf("payments = %+v", pays)
+	}
+	if _, err := s.Promo(ctx, u.ID, "FREE14"); !errors.As(err, &ue) || !strings.Contains(ue.Msg, "already used") {
+		t.Errorf("second use: %v", err)
+	}
+	if _, err := s.Promo(ctx, other.ID, "FREE14"); err != nil {
+		t.Errorf("another user: %v", err)
+	}
+
+	// A code with one use is gone once someone used it.
+	once := codes[1]
+	db.Create(&models.PromoRedemption{PromoCodeID: once.ID, UserID: u.ID, SessionID: "cs_once"})
+	if _, err := s.Promo(ctx, other.ID, "ONCE"); !errors.As(err, &ue) || !strings.Contains(ue.Msg, "used up") {
+		t.Errorf("used-up code: %v", err)
 	}
 }

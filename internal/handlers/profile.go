@@ -15,6 +15,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/files"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/plans"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/region"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -44,6 +45,8 @@ type profileResponse struct {
 	Plan plans.Plan `json:"plan"`
 	// IsAdmin: the user can review trial extension requests.
 	IsAdmin bool `json:"is_admin"`
+	// Region: the user's market (US, India, or not open yet).
+	Region region.Info `json:"region"`
 }
 
 func (h *ProfileHandler) Get(c *gin.Context) {
@@ -62,6 +65,7 @@ func (h *ProfileHandler) Get(c *gin.Context) {
 	}
 	resp.trialState = ts
 	resp.Plan = plans.Of(*user, time.Now())
+	resp.Region = region.Resolve(profile.Country, user.IPCountry)
 	var resume models.Resume
 	err = db.Omit("data").Where("user_id = ?", user.ID).First(&resume).Error
 	if err == nil {

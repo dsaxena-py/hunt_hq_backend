@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/region"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/workday"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -148,6 +149,10 @@ func (h *SourcesHandler) CreateSearchQuery(c *gin.Context) {
 		badRequest(c, msg)
 		return
 	}
+	// Searches cover the user's own market (RequireRegion on the route).
+	if info := regionFrom(c); info != nil {
+		q.Country = info.Region
+	}
 	if err := h.DB.WithContext(c.Request.Context()).Create(&q).Error; err != nil {
 		dbError(c, err)
 		return
@@ -175,6 +180,18 @@ func (h *SourcesHandler) UpdateSearchQuery(c *gin.Context) {
 	if msg := req.apply(&q); msg != "" {
 		badRequest(c, msg)
 		return
+	}
+	if req.Country != nil {
+		info, err := RegionOf(h.DB, c)
+		if err != nil {
+			dbError(c, err)
+			return
+		}
+		if !region.Open(info.Region) {
+			RegionUnavailable(c, info)
+			return
+		}
+		q.Country = info.Region
 	}
 	if err := db.Save(&q).Error; err != nil {
 		dbError(c, err)

@@ -85,7 +85,8 @@ func New(d Deps) *gin.Engine {
 	// Everything below needs a signed-in user. Routes that call Claude, add
 	// searches or watched companies, or send applications check the user's
 	// plan (quota, underLimit, canApply in auth.go).
-	priv := api.Group("", requireUser(d.Auth))
+	priv := api.Group("", requireUser(d.Auth), handlers.TrackCountry(d.DB))
+	inRegion := handlers.RequireRegion(d.DB)
 	priv.POST("/auth/signout", authH.SignOut)
 	priv.GET("/auth/me", authH.Me)
 	priv.DELETE("/account", account.DeleteAccount)
@@ -98,11 +99,24 @@ func New(d Deps) *gin.Engine {
 	admin.POST("/trial-requests/:id", trial.Decide)
 	admin.GET("/claude-usage", (&handlers.UsageHandler{DB: d.DB}).Get)
 	admin.GET("/jsearch", (&handlers.PoolHandler{DB: d.DB, Ingest: d.Ingest}).Get)
+	promos := &handlers.PromoHandler{DB: d.DB}
+	admin.GET("/promo-codes", promos.List)
+	admin.POST("/promo-codes", promos.Create)
+	admin.PATCH("/promo-codes/:id", promos.Update)
+
+	// The visitor's market (pricing before sign-in), and requests to open
+	// in more countries.
+	regions := &handlers.RegionHandler{DB: d.DB}
+	api.GET("/region", regions.Visitor)
+	priv.GET("/region-request", regions.Get)
+	priv.POST("/region-request", regions.Request)
+	admin.GET("/region-requests", regions.List)
 
 	bill := &handlers.BillingHandler{DB: d.DB, Billing: d.Billing}
 	api.POST("/billing/webhook", bill.Webhook)
 	priv.GET("/billing", bill.Get)
-	priv.POST("/billing/checkout", bill.Checkout)
+	priv.GET("/billing/promo", bill.CheckPromo)
+	priv.POST("/billing/checkout", inRegion, bill.Checkout)
 	priv.POST("/billing/portal", bill.Portal)
 	priv.POST("/billing/change", bill.Change)
 
@@ -131,7 +145,7 @@ func New(d Deps) *gin.Engine {
 		src.Match = d.Ingest.MatchNow
 	}
 	priv.GET("/search-queries", src.ListSearchQueries)
-	priv.POST("/search-queries", underLimit(d.DB, &models.SearchQuery{}, func(l plans.Limits) int { return l.Searches }, "saved search", "saved searches"), src.CreateSearchQuery)
+	priv.POST("/search-queries", inRegion, underLimit(d.DB, &models.SearchQuery{}, func(l plans.Limits) int { return l.Searches }, "saved search", "saved searches"), src.CreateSearchQuery)
 	priv.PATCH("/search-queries/:id", src.UpdateSearchQuery)
 	priv.DELETE("/search-queries/:id", src.DeleteSearchQuery)
 	priv.GET("/workday-companies", src.ListWorkdayCompanies)
@@ -141,7 +155,7 @@ func New(d Deps) *gin.Engine {
 
 	watchH := &handlers.WatchHandler{DB: d.DB, Watch: d.Watch}
 	priv.GET("/watchlist", watchH.List)
-	priv.POST("/watchlist", underLimit(d.DB, &models.WatchedCompany{}, func(l plans.Limits) int { return l.Watchlist }, "watched company", "watched companies"), watchH.Create)
+	priv.POST("/watchlist", inRegion, underLimit(d.DB, &models.WatchedCompany{}, func(l plans.Limits) int { return l.Watchlist }, "watched company", "watched companies"), watchH.Create)
 	priv.PATCH("/watchlist/:id", watchH.Update)
 	priv.DELETE("/watchlist/:id", watchH.Delete)
 	priv.POST("/watchlist/:id/check", watchH.Check)

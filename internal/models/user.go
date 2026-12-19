@@ -32,6 +32,10 @@ type User struct {
 	PlanCancels          bool   `gorm:"not null;default:false" json:"-"`
 	StripeCustomerID     string `gorm:"index;not null;default:''" json:"-"`
 	StripeSubscriptionID string `gorm:"index;not null;default:''" json:"-"`
+
+	// IPCountry is the two-letter country of the address the user last
+	// used the app from (internal/region), "" when unknown.
+	IPCountry string `gorm:"not null;default:''" json:"-"`
 }
 
 // Paid plans.

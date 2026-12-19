@@ -28,5 +28,8 @@ func All() []any {
 		&JSearchUsage{},
 		&QuotaUse{},
 		&Payment{},
+		&PromoCode{},
+		&PromoRedemption{},
+		&RegionRequest{},
 	}
 }

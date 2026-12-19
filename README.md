@@ -232,11 +232,18 @@ internal/ingest/     stores jobs, merges duplicates, picks apply links, runs fet
 internal/models/     Gorm models (register them in models.All for AutoMigrate)
 internal/plans/      plans (Free, trial, Starter, Pro), their limits and usage
 internal/billing/    Stripe Checkout, portal, webhooks
+internal/region/     US / India / not open yet, from the profile or the IP address
 internal/files/      S3 bucket (DigitalOcean Spaces) for resume files
 internal/router/     Gin routes and API token check
 internal/scheduler/  daily fetch and weekly report schedules
 internal/sources/    JSearch, Workday and job board (Greenhouse, Lever, Ashby) fetchers
 ```
+
+## Promo codes and regions
+
+Admins make promo codes at `POST /admin/promo-codes` (`{"code", "trial_days" (default 14), "max_uses" (0 = no limit), "expires_at" ("YYYY-MM-DD"), "note"}`), list them with their uses at `GET /admin/promo-codes`, and switch them off with `PATCH /admin/promo-codes/:id {"active": false}`. Users check a code with `GET /billing/promo?code=` and send it as `promo` to `POST /billing/checkout`: a US subscription then starts with that many free days (Stripe takes the card and charges after the trial). Each user can use a code once. Codes don't apply to India's one-time passes.
+
+Hunt HQ is open in the US and India. A user's market is the country on their profile if it's one of those, else the country of their IP address (looked up in the `iploc` database built into the binary, IP2Location LITE data), else the US. The frontend's server passes the visitor's address in `X-Client-IP`. Searches are always for the user's market, `GET /billing` lists only its prices, and adding searches or watched companies and checkout answer 403 `region_unavailable` elsewhere. Those users can ask us to open in their country (`GET`/`POST /region-request`; admins read `GET /admin/region-requests`). `GET /region` (no sign-in) is the visitor's market, for the landing page.
 
 ## Resume files
 

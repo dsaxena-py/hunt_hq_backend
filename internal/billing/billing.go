@@ -157,8 +157,9 @@ func hasSubscription(u models.User, now time.Time) bool {
 	return u.StripeSubscriptionID != "" && u.PlanRenews && u.PlanUntil != nil && u.PlanUntil.After(now)
 }
 
-// Checkout starts a Stripe Checkout for an offer and returns its URL.
-func (s *Service) Checkout(ctx context.Context, u *models.User, o Offer) (string, error) {
+// Checkout starts a Stripe Checkout for an offer and returns its URL. A
+// promo code (checked with Promo) makes a subscription start with free days.
+func (s *Service) Checkout(ctx context.Context, u *models.User, o Offer, promo *models.PromoCode) (string, error) {
 	if !s.Enabled() {
 		return "", ErrDisabled
 	}
@@ -171,6 +172,9 @@ func (s *Service) Checkout(ctx context.Context, u *models.User, o Offer) (string
 		return "", UserError{fmt.Sprintf("Your %s pass runs until %s. You can subscribe after it ends.", cur.Tier.Name(), cur.Until.Format("Jan 2, 2006"))}
 	case cur.Tier == plans.Pro && o.Plan == models.PlanStarter:
 		return "", UserError{fmt.Sprintf("You have Pro until %s. You can buy Starter after it ends.", cur.Until.Format("Jan 2, 2006"))}
+	}
+	if promo != nil && !o.Renews {
+		return "", UserError{"Promo codes work on subscriptions, not one-time passes."}
 	}
 	product, err := s.product(ctx, o.Plan)
 	if err != nil {
@@ -203,6 +207,18 @@ func (s *Service) Checkout(ctx context.Context, u *models.User, o Offer) (string
 		}
 		params.Mode = stripe.String(string(stripe.CheckoutSessionModeSubscription))
 		params.SubscriptionData = &stripe.CheckoutSessionCreateSubscriptionDataParams{Metadata: meta}
+		if promo != nil {
+			meta["promo_id"] = strconv.FormatUint(uint64(promo.ID), 10)
+			meta["promo"] = promo.Code
+			// Free days first; the card is taken now and charged after them.
+			params.SubscriptionData.TrialPeriodDays = stripe.Int64(int64(promo.TrialDays))
+			params.SubscriptionData.TrialSettings = &stripe.CheckoutSessionCreateSubscriptionDataTrialSettingsParams{
+				EndBehavior: &stripe.CheckoutSessionCreateSubscriptionDataTrialSettingsEndBehaviorParams{
+					MissingPaymentMethod: stripe.String("cancel"),
+				},
+			}
+			params.PaymentMethodCollection = stripe.String("always")
+		}
 	} else {
 		params.Mode = stripe.String(string(stripe.CheckoutSessionModePayment))
 		params.AllowedPaymentMethodTypes = []*string{stripe.String("card")}
@@ -381,7 +397,10 @@ func (s *Service) SessionCompleted(ctx context.Context, sessionID string) error 
 	if err != nil {
 		return fmt.Errorf("stripe session %s: %w", sessionID, err)
 	}
-	if sess.Status != stripe.CheckoutSessionStatusComplete || sess.PaymentStatus != stripe.CheckoutSessionPaymentStatusPaid {
+	paid := sess.PaymentStatus == stripe.CheckoutSessionPaymentStatusPaid ||
+		// A subscription that starts with free days (promo code).
+		(sess.Mode == stripe.CheckoutSessionModeSubscription && sess.PaymentStatus == stripe.CheckoutSessionPaymentStatusNoPaymentRequired)
+	if sess.Status != stripe.CheckoutSessionStatusComplete || !paid {
 		return nil // not paid (yet)
 	}
 	userID := userIDOf(sess.Metadata, sess.ClientReferenceID)
@@ -414,7 +433,22 @@ func (s *Service) SessionCompleted(ctx context.Context, sessionID string) error 
 		if err := s.DB.WithContext(ctx).Model(&u).Updates(updates).Error; err != nil {
 			return err
 		}
-		if err := s.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&pay).Error; err != nil {
+		promoID, _ := strconv.ParseUint(sess.Metadata["promo_id"], 10, 64)
+		if promoID > 0 {
+			pay.Note = "Started with a free trial (promo code " + sess.Metadata["promo"] + ")."
+		}
+		err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&pay).Error; err != nil {
+				return err
+			}
+			if promoID == 0 {
+				return nil
+			}
+			return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.PromoRedemption{
+				PromoCodeID: uint(promoID), UserID: userID, SessionID: sess.ID,
+			}).Error
+		})
+		if err != nil {
 			return err
 		}
 		return s.SyncSubscription(ctx, sess.Subscription.ID)

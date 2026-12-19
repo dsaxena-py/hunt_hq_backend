@@ -27,9 +27,11 @@ type billingState struct {
 	Plan    plans.Plan                  `json:"plan"`
 	Usage   plans.Usage                 `json:"usage"`
 	Tiers   map[plans.Tier]plans.Limits `json:"tiers"`
-	Offers  []billing.Offer             `json:"offers"`
-	// Region is the price list to show first: "in" for users in India.
+	// Offers are the prices of the user's market (none where Hunt HQ isn't open).
+	Offers []billing.Offer `json:"offers"`
+	// Region is the user's market: "us", "in", or "" (not open yet).
 	Region      string           `json:"region"`
+	Country     string           `json:"country"`
 	HasCustomer bool             `json:"has_customer"`
 	Payments    []models.Payment `json:"payments"`
 }
@@ -44,21 +46,23 @@ func (h *BillingHandler) Get(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
+	info, err := RegionOf(h.DB, c)
+	if err != nil {
+		dbError(c, err)
+		return
+	}
 	st := billingState{
-		Enabled: h.Billing.Enabled(), Plan: p, Usage: usage, Offers: billing.Offers, Region: billing.US,
-		HasCustomer: u.StripeCustomerID != "",
+		Enabled: h.Billing.Enabled(), Plan: p, Usage: usage, Offers: []billing.Offer{},
+		Region: info.Region, Country: info.Country, HasCustomer: u.StripeCustomerID != "",
 		Tiers: map[plans.Tier]plans.Limits{
 			plans.Free: plans.LimitsFor(plans.Free), plans.Trial: plans.LimitsFor(plans.Trial),
 			plans.Starter: plans.LimitsFor(plans.Starter), plans.Pro: plans.LimitsFor(plans.Pro),
 		},
 	}
-	var prof models.Profile
-	if err := h.DB.WithContext(ctx).Select("country").Where("user_id = ?", u.ID).Limit(1).Find(&prof).Error; err != nil {
-		dbError(c, err)
-		return
-	}
-	if inIndia(prof.Country) {
-		st.Region = billing.India
+	for _, o := range billing.Offers {
+		if o.Region == info.Region {
+			st.Offers = append(st.Offers, o)
+		}
 	}
 	if err := h.DB.WithContext(ctx).Where("user_id = ?", u.ID).Order("id DESC").Limit(12).Find(&st.Payments).Error; err != nil {
 		dbError(c, err)
@@ -67,15 +71,8 @@ func (h *BillingHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, st)
 }
 
-func inIndia(country string) bool {
-	switch strings.ToLower(strings.TrimSpace(country)) {
-	case "in", "ind", "india", "bharat":
-		return true
-	}
-	return false
-}
-
 type offerRequest struct {
+	Promo  string `json:"promo"` // optional promo code (subscriptions)
 	Region string `json:"region"`
 	Plan   string `json:"plan"`
 	Months int    `json:"months"`
@@ -102,12 +99,26 @@ func (h *BillingHandler) Checkout(c *gin.Context) {
 		badRequest(c, "invalid body")
 		return
 	}
-	o, ok := billing.FindOffer(body.Region, body.Plan, body.Months)
+	// Prices of the user's own market only (RequireRegion on the route).
+	region := body.Region
+	if info := regionFrom(c); info != nil {
+		region = info.Region
+	}
+	o, ok := billing.FindOffer(region, body.Plan, body.Months)
 	if !ok {
 		badRequest(c, "unknown plan")
 		return
 	}
-	url, err := h.Billing.Checkout(c.Request.Context(), currentUser(c), o)
+	var promo *models.PromoCode
+	if strings.TrimSpace(body.Promo) != "" {
+		p, err := h.Billing.Promo(c.Request.Context(), uid(c), body.Promo)
+		if err != nil {
+			h.failed(c, err)
+			return
+		}
+		promo = p
+	}
+	url, err := h.Billing.Checkout(c.Request.Context(), currentUser(c), o, promo)
 	if err != nil {
 		h.failed(c, err)
 		return
@@ -167,5 +178,20 @@ func (h *BillingHandler) Webhook(c *gin.Context) {
 	default:
 		log.Printf("billing webhook: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "not applied"})
+	}
+}
+
+// CheckPromo tells the user what a promo code gives before they pay.
+// GET /billing/promo?code=
+func (h *BillingHandler) CheckPromo(c *gin.Context) {
+	p, err := h.Billing.Promo(c.Request.Context(), uid(c), c.Query("code"))
+	var ue billing.UserError
+	switch {
+	case errors.As(err, &ue):
+		c.JSON(http.StatusNotFound, gin.H{"error": ue.Msg})
+	case err != nil:
+		dbError(c, err)
+	default:
+		c.JSON(http.StatusOK, gin.H{"code": p.Code, "trial_days": p.TrialDays})
 	}
 }
