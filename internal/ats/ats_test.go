@@ -56,3 +56,20 @@ func TestSlugMatchesCompany(t *testing.T) {
 		}
 	}
 }
+
+func TestPostingID(t *testing.T) {
+	cases := map[string]string{
+		"https://job-boards.greenhouse.io/acme/jobs/4012345":                             "4012345",
+		"https://boards.greenhouse.io/acme/jobs/4012345?gh_src=x":                        "4012345",
+		"https://boards.greenhouse.io/embed/job_app?for=acme&token=4012345":              "4012345",
+		"https://jobs.lever.co/acme/0a1b2c3d-1111-2222-3333-444455556666/apply":          "0a1b2c3d-1111-2222-3333-444455556666",
+		"https://jobs.ashbyhq.com/Acme/9f8e7d6c-1111-2222-3333-444455556666/application": "9f8e7d6c-1111-2222-3333-444455556666",
+		"https://jobs.lever.co/acme":                                                     "",
+		"https://www.linkedin.com/jobs/view/123":                                         "",
+	}
+	for link, want := range cases {
+		if got := PostingID(link); got != want {
+			t.Errorf("PostingID(%q) = %q, want %q", link, got, want)
+		}
+	}
+}

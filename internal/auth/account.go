@@ -138,6 +138,7 @@ func userTables() []any {
 		&models.SavedAnswer{},
 		&models.OPTPlan{},
 		&models.MockInterview{},
+		&models.Offer{},
 		&models.ClaudeUsage{},
 		&models.ExpiredJob{},
 		&models.InterviewPrep{},

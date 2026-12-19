@@ -65,6 +65,7 @@ Plans live in `internal/plans` (limits) and `internal/billing` (Stripe). The fro
 | Resume checks | 3 / 30 days | 5 in total | 30 / 30 days | 100 / 30 days |
 | Interview preps | 1 / 30 days | 3 in total | 5 / 30 days | 20 / 30 days |
 | Mock interviews | 1 / 30 days | 2 in total | 5 / 30 days | 20 / 30 days |
+| Offer plans | 1 / 30 days | 2 in total | 5 / 30 days | 20 / 30 days |
 | Resume reads (upload) | 3 / 30 days | 5 in total | 10 / 30 days | 20 / 30 days |
 | Watchlist | 1 | 5 | 5 | 25 |
 
@@ -201,6 +202,12 @@ Pass all of one fiscal year's quarters in one run. A filing that appears in more
 
 `POST /jobs/:id/mock-interviews` starts a 5-question session (`quota`: mock interviews). The questions come from the job's interview prep pack when it has at least 5 (a mix of categories), else Claude writes them in the background. `POST /mock-interviews/:id/answer {index, answer}` (or `{index, skip: true}`) answers the questions in order; Claude grades each answer in the background (1-5 score, summary, up to 3 strengths and 3 things to improve, and a stronger answer built only from the user's own answer and resume, with missing details in [brackets]). The next question can be answered meanwhile. A session is done when every question is graded or skipped; its score is the average of the graded answers. A failed grade can be answered again. `GET /jobs/:id/mock-interviews` lists the last 10, `GET`/`DELETE /mock-interviews/:id`. Sessions stuck after a restart are marked failed when read.
 
+## Ghost jobs, reply rates and the offer copilot
+
+- **Is it still open?** (`internal/ghost`, no Claude): every full read of a Greenhouse, Lever or Ashby board (watchlist checks, and `GET /jobs/:id/freshness`, which reads the job's board at most every 6 hours, or after an hour when the last read failed) updates `board_openings` (first seen, last seen, closed) and `board_checks`. A failed or empty read closes nothing. Each job gets `freshness`: closed when the board no longer lists it, else signals (days open, a repost of a posting first seen 3+ weeks earlier, evergreen or "talent pool" wording with `evergreen_quote`, how often the company replies) adding up to `ok`, `caution` or `likely_ghost`. The forecast is the median days the company's openings stayed listed (5+ closed openings), else across all boards (20+), with `soon` when the job is three quarters of the way there. Openings not seen for a year are pruned daily. Only jobs with an auto route or a board source are checked.
+- **Will they reply?** (`internal/replies`): an application counts once it has an outcome or is more than 21 days old; any outcome counts as a reply. Numbers for a company show only with 5+ applications from 3+ people, and are never tied to anyone. Jobs carry `replies` (with `mine`, the user's own record there); `GET /companies/replies?q=` lists companies. `PATCH /jobs/:id {"no_reply": true}` records "no reply yet" on a waiting application (409 otherwise); the 5-day "did they reply?" email asks the same.
+- **Offer copilot** (`internal/offer`, `GET/PUT/PATCH/DELETE /jobs/:id/offer`, `POST /jobs/:id/offer/plan`, `quota`: offer plans): the user enters the offer (currency, base, bonus, sign-on, equity, dates, other offers, notes, up to 5 priorities). Benchmarks are the posting's range (same currency), H-1B pay for similar titles at the employer (US, USD) and the user's own target from the profile. Claude writes the plan in the background (summary, asks, talking points, email, call script, questions, what to avoid) using only those numbers, with [brackets] for anything missing. `PATCH {result, final_base}` records how it ended. Not financial or legal advice.
+
 ## Your board: match score, hidden companies, daily email
 
 - **Match score** (`internal/match`): every job gets a 0-100 score against the user's parsed resume, without calling Claude: the share of the skills the posting asks for that the resume shows (a built-in list of a few hundred skills, plus the resume's own), how close the job title is to the resume's titles, and a small penalty when the level is far from the profile's years of experience. `match_hits` and `match_missing` list the skills behind it. Jobs are scored when stored, all of a user's jobs again when a resume is read or removed or the years of experience change, and older jobs at startup. `GET /jobs?sort=match` puts the best first.
@@ -249,6 +256,9 @@ internal/claude/     Claude API client (structured JSON output, resume blocks)
 internal/interview/  interview prep packs and mock interviews
 internal/opt/        OPT unemployment day counter
 internal/capexempt/  cap-exempt hints from postings and employer names
+internal/ghost/      board liveness, ghost-job signals and closing forecast
+internal/replies/    anonymous reply rates per company
+internal/offer/      offer details, benchmarks and the negotiation plan
 internal/report/     weekly report numbers and alerts
 internal/visa/       sponsorship signals, H-1B pay and DOL LCA import (cmd/import-lca)
 internal/watch/      watchlist checks and new-job alerts

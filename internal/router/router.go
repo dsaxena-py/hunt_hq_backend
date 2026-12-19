@@ -2,6 +2,8 @@ package router
 
 import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/apply"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/ghost"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/offer"
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
@@ -19,14 +21,17 @@ import (
 )
 
 type Deps struct {
-	DB             *gorm.DB
-	Ingest         *ingest.Service
-	Auth           *auth.Service
-	Apply          *apply.Service
-	Resume         *resume.Service
-	Watch          *watch.Service
-	Interview      *interview.Service
-	Mock           *interview.MockService
+	DB        *gorm.DB
+	Ingest    *ingest.Service
+	Auth      *auth.Service
+	Apply     *apply.Service
+	Resume    *resume.Service
+	Watch     *watch.Service
+	Interview *interview.Service
+	Mock      *interview.MockService
+	// Ghost judges whether jobs still look open; Offer writes negotiation plans.
+	Ghost          *ghost.Service
+	Offer          *offer.Service
 	SignupsEnabled bool
 	AdminEmails    []string
 	// Mail sends password reset emails; AppURL is the dashboard's address
@@ -156,10 +161,27 @@ func New(d Deps) *gin.Engine {
 	api.GET("/email/reply", follow.ReplyInfo)
 	api.POST("/email/reply", follow.Reply)
 
-	jobs := &handlers.JobsHandler{DB: d.DB}
+	gh := d.Ghost
+	if gh == nil {
+		gh = &ghost.Service{DB: d.DB}
+	}
+	jobs := &handlers.JobsHandler{DB: d.DB, Ghost: gh}
 	priv.GET("/jobs", jobs.List)
 	priv.GET("/jobs/:id", jobs.Get)
 	priv.PATCH("/jobs/:id", jobs.Update)
+	priv.GET("/jobs/:id/freshness", jobs.Freshness)
+	priv.GET("/companies/replies", jobs.Replies)
+
+	off := d.Offer
+	if off == nil {
+		off = &offer.Service{DB: d.DB}
+	}
+	offerH := &handlers.OfferHandler{DB: d.DB, Offer: off}
+	priv.GET("/jobs/:id/offer", offerH.Get)
+	priv.PUT("/jobs/:id/offer", offerH.Save)
+	priv.PATCH("/jobs/:id/offer", offerH.Result)
+	priv.DELETE("/jobs/:id/offer", offerH.Delete)
+	priv.POST("/jobs/:id/offer/plan", quota(d.DB, plans.OfferPlan), offerH.Plan)
 	priv.GET("/visa-data", jobs.VisaData)
 
 	review := &handlers.ResumeReviewHandler{DB: d.DB, Resume: d.Resume}

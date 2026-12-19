@@ -33,6 +33,7 @@ func (s *Service) DeleteOld(ctx context.Context) (int64, error) {
 			  AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id AND a.status <> ?)
 			  AND NOT EXISTS (SELECT 1 FROM interview_preps p WHERE p.job_id = j.id)
 			  AND NOT EXISTS (SELECT 1 FROM mock_interviews m WHERE m.job_id = j.id)
+			  AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.job_id = j.id)
 		), remembered AS (
 			INSERT INTO expired_jobs (created_at, user_id, dedupe_key)
 			SELECT now(), user_id, dedupe_key FROM old

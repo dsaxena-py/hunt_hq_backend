@@ -88,6 +88,47 @@ func BoardSlug(link string) string {
 	return ""
 }
 
+// PostingID returns the posting's id in a Greenhouse, Lever or Ashby link,
+// as the board's API names it, e.g. "123" for
+// https://job-boards.greenhouse.io/acme/jobs/123. Empty if none.
+func PostingID(link string) string {
+	u, err := url.Parse(link)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	switch Detect(link) {
+	case Greenhouse:
+		for _, k := range []string{"token", "gh_jid"} {
+			if v := u.Query().Get(k); isDigits(v) {
+				return v
+			}
+		}
+		for i, p := range parts {
+			if p == "jobs" && i+1 < len(parts) && isDigits(parts[i+1]) {
+				return parts[i+1]
+			}
+		}
+	case Lever, Ashby:
+		if len(parts) >= 2 && len(parts[1]) >= 8 {
+			return strings.ToLower(parts[1])
+		}
+	}
+	return ""
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 var nonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
 
 // companySuffixes are dropped when comparing company names.

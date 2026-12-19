@@ -36,5 +36,8 @@ func All() []any {
 		&OPTPlan{},
 		&H1BWage{},
 		&MockInterview{},
+		&BoardOpening{},
+		&BoardCheck{},
+		&Offer{},
 	}
 }

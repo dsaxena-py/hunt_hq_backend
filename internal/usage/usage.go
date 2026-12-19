@@ -20,6 +20,7 @@ const (
 	Application   = "application"
 	InterviewPrep = "interview_prep"
 	MockInterview = "mock_interview"
+	OfferPlan     = "offer_plan"
 )
 
 type callKey struct{}

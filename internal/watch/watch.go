@@ -34,6 +34,9 @@ type Service struct {
 	// AfterNew runs with the new jobs Hunt HQ can apply to itself (used to
 	// prepare their applications).
 	AfterNew func(userID uint, jobIDs []uint)
+	// Seen gets every full read of a board (internal/ghost records which
+	// postings are still open).
+	Seen func(ctx context.Context, atsName, slug string, jobs []sources.Job, err error)
 
 	mu       sync.Mutex
 	checking map[uint]bool // watch IDs being checked
@@ -91,6 +94,7 @@ func (s *Service) CheckAll(ctx context.Context) {
 				fctx, cancel := context.WithTimeout(ctx, time.Minute)
 				jobs, err := s.Boards.Fetch(fctx, ws[0].ATS, ws[0].Slug, "")
 				cancel()
+				s.seen(ctx, ws[0].ATS, ws[0].Slug, jobs, err)
 				for _, w := range ws {
 					if _, err := s.apply(ctx, w, jobs, err); err != nil {
 						log.Printf("watch %d (%s/%s): %v", w.ID, w.ATS, w.Slug, err)
@@ -116,7 +120,14 @@ var ErrBusy = errors.New("this company is being checked right now")
 // openings were found.
 func (s *Service) Check(ctx context.Context, w models.WatchedCompany) (int, error) {
 	jobs, err := s.Boards.Fetch(ctx, w.ATS, w.Slug, w.Name)
+	s.seen(ctx, w.ATS, w.Slug, jobs, err)
 	return s.apply(ctx, w, jobs, err)
+}
+
+func (s *Service) seen(ctx context.Context, atsName, slug string, jobs []sources.Job, err error) {
+	if s.Seen != nil {
+		s.Seen(ctx, atsName, slug, jobs, err)
+	}
 }
 
 func (s *Service) claim(id uint) bool {

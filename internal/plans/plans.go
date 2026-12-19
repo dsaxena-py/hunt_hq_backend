@@ -35,13 +35,14 @@ type Limits struct {
 	InterviewPreps int `json:"interview_preps"`
 	ResumeReads    int `json:"resume_reads"`
 	MockInterviews int `json:"mock_interviews"`
+	OfferPlans     int `json:"offer_plans"`
 }
 
 var limits = map[Tier]Limits{
-	Free:    {Searches: 1, Watchlist: 1, Applications: 0, ResumeChecks: 3, InterviewPreps: 1, ResumeReads: 3, MockInterviews: 1},
-	Trial:   {Searches: 3, Watchlist: 5, Applications: 10, ResumeChecks: 5, InterviewPreps: 3, ResumeReads: 5, MockInterviews: 2},
-	Starter: {Searches: 3, Watchlist: 5, Applications: 10, ResumeChecks: 30, InterviewPreps: 5, ResumeReads: 10, MockInterviews: 5},
-	Pro:     {Searches: 10, Watchlist: 25, Applications: 25, ResumeChecks: 100, InterviewPreps: 20, ResumeReads: 20, MockInterviews: 20},
+	Free:    {Searches: 1, Watchlist: 1, Applications: 0, ResumeChecks: 3, InterviewPreps: 1, ResumeReads: 3, MockInterviews: 1, OfferPlans: 1},
+	Trial:   {Searches: 3, Watchlist: 5, Applications: 10, ResumeChecks: 5, InterviewPreps: 3, ResumeReads: 5, MockInterviews: 2, OfferPlans: 2},
+	Starter: {Searches: 3, Watchlist: 5, Applications: 10, ResumeChecks: 30, InterviewPreps: 5, ResumeReads: 10, MockInterviews: 5, OfferPlans: 5},
+	Pro:     {Searches: 10, Watchlist: 25, Applications: 25, ResumeChecks: 100, InterviewPreps: 20, ResumeReads: 20, MockInterviews: 20, OfferPlans: 20},
 }
 
 // LimitsFor returns a tier's limits.
@@ -53,6 +54,7 @@ const (
 	InterviewPrep = "interview_prep"
 	ResumeRead    = "resume_read"
 	MockInterview = "mock_interview"
+	OfferPlan     = "offer_plan"
 )
 
 // Month is the window for monthly allowances.
@@ -128,6 +130,8 @@ func (p Plan) Limit(kind string) int {
 		return p.Limits.ResumeReads
 	case MockInterview:
 		return p.Limits.MockInterviews
+	case OfferPlan:
+		return p.Limits.OfferPlans
 	}
 	return 0
 }
@@ -150,6 +154,7 @@ var kindNames = map[string][2]string{
 	InterviewPrep: {"interview prep", "interview preps"},
 	ResumeRead:    {"resume read", "resume reads"},
 	MockInterview: {"mock interview", "mock interviews"},
+	OfferPlan:     {"offer plan", "offer plans"},
 }
 
 func plural(n int, one, many string) string {
@@ -303,6 +308,7 @@ type Usage struct {
 	InterviewPreps int `json:"interview_preps"`
 	ResumeReads    int `json:"resume_reads"`
 	MockInterviews int `json:"mock_interviews"`
+	OfferPlans     int `json:"offer_plans"`
 }
 
 // UsageOf counts the user's use of each limit.
@@ -322,7 +328,7 @@ func UsageOf(ctx context.Context, db *gorm.DB, u models.User, p Plan) (Usage, er
 	if us.Applications, err = ApplicationsUsed(ctx, db, u.ID, p); err != nil {
 		return us, err
 	}
-	for kind, dst := range map[string]*int{ResumeCheck: &us.ResumeChecks, InterviewPrep: &us.InterviewPreps, ResumeRead: &us.ResumeReads, MockInterview: &us.MockInterviews} {
+	for kind, dst := range map[string]*int{ResumeCheck: &us.ResumeChecks, InterviewPrep: &us.InterviewPreps, ResumeRead: &us.ResumeReads, MockInterview: &us.MockInterviews, OfferPlan: &us.OfferPlans} {
 		if *dst, err = Used(ctx, db, u.ID, kind, p.PeriodStart); err != nil {
 			return us, err
 		}

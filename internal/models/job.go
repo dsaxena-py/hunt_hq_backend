@@ -125,6 +125,15 @@ type Job struct {
 	// H1BWages: what the employer paid in H-1B filings for similar titles
 	// (job page only; not stored).
 	H1BWages []H1BWage `gorm:"-" json:"h1b_wages,omitempty"`
+
+	// EvergreenQuote is the posting's sentence that says it's an
+	// "evergreen" or talent-pool listing rather than a current opening
+	// (internal/ghost).
+	EvergreenQuote string `gorm:"not null;default:''" json:"evergreen_quote,omitempty"`
+	// Freshness: whether the job still looks open (handlers; not stored).
+	Freshness *Freshness `gorm:"-" json:"freshness,omitempty"`
+	// Replies: how often the employer answers applications (handlers; not stored).
+	Replies *ReplyStats `gorm:"-" json:"replies,omitempty"`
 }
 
 // ExpiredJob remembers a job deleted for being old, so fetching or a

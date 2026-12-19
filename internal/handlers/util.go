@@ -67,3 +67,7 @@ func queryInt(c *gin.Context, key string, def, max int) int {
 func PlanLimit(c *gin.Context, msg string) {
 	c.AbortWithStatusJSON(http.StatusPaymentRequired, gin.H{"error": msg, "code": "plan_limit"})
 }
+
+func conflict(c *gin.Context, msg string) {
+	c.JSON(http.StatusConflict, gin.H{"error": msg})
+}

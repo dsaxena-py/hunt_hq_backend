@@ -8,8 +8,11 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/companies"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/digest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/followup"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/ghost"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/india"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/match"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/offer"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/sources"
 	"log"
 	"net/http"
 	"os"
@@ -73,6 +76,7 @@ func main() {
 		log.Printf("notice period backfill: %v", err)
 	}
 	capexempt.Backfill(context.Background(), db)
+	ghost.Backfill(context.Background(), db)
 	go func() {
 		if err := match.Backfill(context.Background(), db); err != nil {
 			log.Printf("backfill match scores: %v", err)
@@ -139,6 +143,7 @@ func main() {
 	}
 	interviews := &interview.Service{DB: db}
 	mocks := &interview.MockService{DB: db}
+	offers := &offer.Service{DB: db}
 	if cfg.AnthropicAPIKey != "" {
 		costs := &usage.Recorder{DB: db}
 		writer := apply.NewClaudeWriter(cfg.AnthropicAPIKey, cfg.ClaudeModel)
@@ -152,6 +157,7 @@ func main() {
 		interviewAI.Usage = costs
 		interviews.AI = interview.ClaudeAI{Client: interviewAI}
 		mocks.AI = interview.ClaudeAI{Client: interviewAI}
+		offers.AI = offer.ClaudeAI{Client: interviewAI}
 	} else {
 		log.Println("note: ANTHROPIC_API_KEY is not set; applications get profile answers only (no cover letters), and resumes aren't read or tailored")
 	}
@@ -182,7 +188,13 @@ func main() {
 	if cfg.BoardsBaseURL != "" {
 		brd.WithBaseURL(cfg.BoardsBaseURL)
 	}
+	ghosts := &ghost.Service{DB: db, Boards: brd}
 	watcher := &watch.Service{DB: db, Boards: brd, Ingest: svc}
+	watcher.Seen = func(ctx context.Context, atsName, slug string, jobs []sources.Job, err error) {
+		if err := ghosts.Record(ctx, atsName, slug, jobs, err); err != nil {
+			log.Printf("record board %s/%s: %v", atsName, slug, err)
+		}
+	}
 	if cfg.AutoPrepare {
 		watcher.AfterNew = func(userID uint, jobIDs []uint) {
 			if _, err := prep.Start(userID, jobIDs); err != nil {
@@ -195,6 +207,21 @@ func main() {
 	// Collect the morning's batched applications. Runs even with batches
 	// turned off, so any still pending are finished.
 	go prep.BatchLoop(rootCtx, 2*time.Minute)
+	// Forget board postings that closed over a year ago, once a day.
+	go func() {
+		t := time.NewTicker(24 * time.Hour)
+		defer t.Stop()
+		for {
+			if err := ghosts.Prune(rootCtx); err != nil && rootCtx.Err() == nil {
+				log.Printf("prune board openings: %v", err)
+			}
+			select {
+			case <-rootCtx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
 	if cfg.WatchInterval > 0 {
 		go watcher.Loop(rootCtx, cfg.WatchInterval)
 		log.Printf("checking watched companies every %s", cfg.WatchInterval)
@@ -251,7 +278,7 @@ func main() {
 	srv := &http.Server{
 		Addr: ":" + cfg.Port,
 		Handler: router.New(router.Deps{
-			DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews, Mock: mocks,
+			DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews, Mock: mocks, Ghost: ghosts, Offer: offers,
 			SignupsEnabled: cfg.SignupsEnabled, AdminEmails: cfg.AdminEmails, Loc: loc,
 			Mail: mailer, AppURL: cfg.AppURL, Billing: payments,
 		}),
