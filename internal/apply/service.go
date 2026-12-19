@@ -21,6 +21,27 @@ import (
 // ErrBusy means applications are already being prepared for this user.
 var ErrBusy = errors.New("applications are already being prepared")
 
+// LimitError: the user's plan allows no more applications right now.
+type LimitError struct{ Msg string }
+
+func (e LimitError) Error() string { return e.Msg }
+
+// allowed cuts jobs down to what the user's plan allows. It returns a
+// LimitError when that's none.
+func (s *Service) allowed(ctx context.Context, userID uint, jobs []models.Job) ([]models.Job, error) {
+	if s.Allowance == nil || len(jobs) == 0 {
+		return jobs, nil
+	}
+	left, why, err := s.Allowance(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if left <= 0 {
+		return nil, LimitError{why}
+	}
+	return jobs[:min(len(jobs), left)], nil
+}
+
 // Service prepares applications: reads each form's questions, fills what the
 // profile covers, and has Claude write the rest. Nothing is ever submitted
 // here; the user approves each application first.
@@ -33,6 +54,9 @@ type Service struct {
 	// MaxPerDay caps applications prepared automatically (PrepareNew) per
 	// user in 24 hours, however many runs there are. 0: no daily cap.
 	MaxPerDay int
+	// Allowance says how many more applications the user's plan lets them
+	// prepare now, and if none, why (internal/plans). nil: no plan limit.
+	Allowance func(ctx context.Context, userID uint) (left int, why string, err error)
 	// UseBatches sends the morning run (PrepareNew) through the Message
 	// Batches API when Writer supports it: half price, results usually
 	// within an hour (CheckBatches collects them).
@@ -103,6 +127,9 @@ func (s *Service) Start(userID uint, jobIDs []uint) (int, error) {
 	if len(jobs) == 0 {
 		return 0, nil
 	}
+	if jobs, err = s.allowed(context.Background(), userID, jobs); err != nil {
+		return 0, err
+	}
 	if !s.lock(userID) {
 		return 0, ErrBusy
 	}
@@ -135,6 +162,13 @@ func (s *Service) PrepareNew(ctx context.Context, userID uint) {
 		}
 		left := max(0, s.MaxPerDay-int(recent))
 		jobs = jobs[:min(len(jobs), left)]
+	}
+	if jobs, err = s.allowed(ctx, userID, jobs); err != nil {
+		var lim LimitError
+		if !errors.As(err, &lim) {
+			log.Printf("prepare for user %d: %v", userID, err)
+		}
+		return
 	}
 	if len(jobs) == 0 || !s.lock(userID) {
 		return

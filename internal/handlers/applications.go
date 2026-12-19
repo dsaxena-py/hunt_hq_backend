@@ -115,8 +115,13 @@ func (h *ApplicationHandler) Prepare(c *gin.Context) {
 		return
 	}
 	n, err := h.Apply.Start(uid(c), body.JobIDs)
+	var lim apply.LimitError
 	if errors.Is(err, apply.ErrBusy) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	if errors.As(err, &lim) {
+		PlanLimit(c, lim.Msg)
 		return
 	}
 	if err != nil {

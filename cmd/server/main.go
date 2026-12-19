@@ -12,12 +12,15 @@ import (
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/billing"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/claude"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/config"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/database"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/interview"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/mail"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/plans"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/report"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/router"
@@ -83,6 +86,23 @@ func main() {
 		GreenhouseBaseURL: cfg.GreenhouseBaseURL,
 		MaxPerRun:         cfg.PrepareMaxPerRun,
 		MaxPerDay:         cfg.PrepareMaxPerDay,
+		Allowance: func(ctx context.Context, userID uint) (int, string, error) {
+			var u models.User
+			if err := db.WithContext(ctx).First(&u, userID).Error; err != nil {
+				return 0, "", err
+			}
+			left, p, err := plans.ApplicationsLeft(ctx, db, u, time.Now())
+			return left, p.ApplicationsMessage(), err
+		},
+	}
+	payments := &billing.Service{DB: db, WebhookSecret: cfg.StripeWebhookSecret, AppURL: cfg.AppURL}
+	if cfg.StripeSecretKey != "" {
+		payments.Stripe = billing.NewClient(cfg.StripeSecretKey, cfg.StripeBaseURL)
+		if cfg.StripeWebhookSecret == "" {
+			log.Println("warning: STRIPE_WEBHOOK_SECRET is not set; payments won't be applied")
+		}
+	} else {
+		log.Println("note: STRIPE_SECRET_KEY is not set; plans can't be bought")
 	}
 	resumes := &resume.Service{DB: db}
 	interviews := &interview.Service{DB: db}
@@ -180,7 +200,7 @@ func main() {
 		Handler: router.New(router.Deps{
 			DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews,
 			SignupsEnabled: cfg.SignupsEnabled, AdminEmails: cfg.AdminEmails, Loc: loc,
-			Mail: mailer, AppURL: cfg.AppURL,
+			Mail: mailer, AppURL: cfg.AppURL, Billing: payments,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

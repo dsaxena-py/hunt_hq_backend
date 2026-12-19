@@ -14,6 +14,7 @@ import (
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/plans"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/boards"
 	"gorm.io/gorm"
@@ -54,17 +55,26 @@ func (s *Service) Loop(ctx context.Context, interval time.Duration) {
 
 type board struct{ ats, slug string }
 
-// CheckAll checks every enabled watch of users whose trial hasn't ended.
-// Each board is fetched once, however many users watch it.
+// CheckAll checks every enabled watch, up to each user's plan limit (the
+// oldest first). Each board is fetched once, however many users watch it.
 func (s *Service) CheckAll(ctx context.Context) {
-	var watches []models.WatchedCompany
-	err := s.DB.WithContext(ctx).
-		Joins("JOIN users u ON u.id = watched_companies.user_id").
-		Where("watched_companies.enabled AND COALESCE(u.trial_ends_at, u.created_at + make_interval(days => ?)) > now()", models.TrialDays).
-		Find(&watches).Error
-	if err != nil {
+	var all []models.WatchedCompany
+	if err := s.DB.WithContext(ctx).Where("enabled").Order("user_id, id").Find(&all).Error; err != nil {
 		log.Printf("watch: list: %v", err)
 		return
+	}
+	ps, err := plans.ForUsers(ctx, s.DB, nil)
+	if err != nil {
+		log.Printf("watch: plans: %v", err)
+		return
+	}
+	var watches []models.WatchedCompany
+	n := map[uint]int{}
+	for _, w := range all {
+		if p, ok := ps[w.UserID]; ok && n[w.UserID] < p.Limits.Watchlist {
+			n[w.UserID]++
+			watches = append(watches, w)
+		}
 	}
 	byBoard := map[board][]models.WatchedCompany{}
 	for _, w := range watches {

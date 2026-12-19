@@ -28,7 +28,7 @@ Six times a day at `FETCH_SCHEDULE` (default every 4 hours from 0:45, in `FETCH_
 
 **Shared job pool.** JSearch (`JSEARCH_API_KEY`; LinkedIn, Indeed, Glassdoor, Naukri and company career sites through Google for Jobs, in the US and India) is not called per user. Each run:
 
-1. Groups the enabled searches of users whose trial is on into distinct searches (`pool_queries`): the role normalized (case, punctuation, "Sr."/"SWE"-style abbreviations, seniority words dropped), the country, the place (nearby cities and alternate names grouped, e.g. Gurugram and Noida are "Delhi NCR", Brooklyn is "New York"; remote searches look across the country) and the experience filter. 50 users with the same search cost one request.
+1. Groups users' enabled searches (as many as each one's plan allows) into distinct searches (`pool_queries`): the role normalized (case, punctuation, "Sr."/"SWE"-style abbreviations, seniority words dropped), the country, the place (nearby cities and alternate names grouped, e.g. Gurugram and Noida are "Delhi NCR", Brooklyn is "New York"; remote searches look across the country) and the experience filter. 50 users with the same search cost one request.
 2. Fetches the due ones, most-shared first, into `postings` (one row per opening, merged across searches; `posting_hits` records which search found it). A search asks only for jobs posted today (a week on its first run), and fetches its next page only when at least 6 of the page's 10 jobs were new (at most `JSEARCH_MAX_PAGES`). Searches that keep finding nothing run less often: every 4, 8, 16, then 24 hours.
 3. Fills each user's board from the pool: postings found by their search, or whose title has every word of their role in the same place, filtered by work site, salary, job type and posting date. Skipping, applying and outcomes stay on the user's own copy (`jobs`).
 
@@ -52,9 +52,28 @@ Jobs are merged when the same company, title and location show up again. Each jo
 
 Each user signs up with an email and password (hashed with bcrypt). Signing in returns a session token, valid for 30 days and extended while in use; send it as `Authorization: Bearer <token>`. Jobs, searches, Workday companies and fetches belong to the user who created them. The first account to sign up takes over any data created before accounts existed.
 
-New accounts get a 14-day free trial (`users.trial_ends_at`, `models.TrialDays`); accounts made before the trial existed got 14 days from the first start with this version. `GET /profile` returns `trial` (`ends_at`, `days_left`, `active`). There are no paid plans or payments yet.
+New accounts get a 14-day free trial (`users.trial_ends_at`, `models.TrialDays`). After it, users are on the **Free plan** unless they pay. `GET /profile` returns `trial` (`ends_at`, `days_left`, `active`) and `plan`.
 
-When the trial ends, everything that fetches jobs, calls Claude or sends applications is paused (`requireTrial` in `internal/router/auth.go` answers `402` with `"code": "trial_ended"`): scheduled runs and matching new searches, resume upload and reading, resume checks, preparing and approving applications, auto apply, and the extension's queue. Signing in, viewing and editing, and downloads keep working, and nothing is deleted.
+### Plans and billing
+
+Plans live in `internal/plans` (limits) and `internal/billing` (Stripe). The frontend's pricing (`src/lib/plans.ts`) and Terms must show the same numbers.
+
+| | Free | Trial (14 days) | Starter | Pro |
+|---|---|---|---|---|
+| Saved searches | 1 | 3 | 3 | 10 |
+| Prepared applications | none | 10 in total | 10 a day | 25 a day |
+| Resume checks | 3 / 30 days | 5 in total | 30 / 30 days | 100 / 30 days |
+| Interview preps | 1 / 30 days | 3 in total | 5 / 30 days | 20 / 30 days |
+| Resume reads (upload) | 3 / 30 days | 5 in total | 10 / 30 days | 20 / 30 days |
+| Watchlist | 1 | 5 | 5 | 25 |
+
+Prices (`billing.Offers`): US subscriptions, Starter $19 a month or $49 every 3 months, Pro $39 or $99. India one-time passes in rupees with no renewal (Indian card rules make recurring charges unreliable), Starter ₹799 for a month or ₹1,999 for 3, Pro ₹1,499 or ₹3,999. India passes need a card issued in India; any other card is refunded automatically. A pass bought while one is running starts when it ends (Pro over Starter starts now and keeps the Starter days, as Pro).
+
+How limits are enforced (`internal/router/auth.go`, all answering `402` with `"code": "plan_limit"` and a message): `quota` counts resume checks, interview preps and resume reads in `quota_uses` (given back when the request fails); `underLimit` caps saved searches and watched companies; `canApply` and `apply.Service.Allowance` cap applications (per 24 hours on paid plans, in total during the trial, none on Free). Monthly allowances count from the later of 30 days ago and the plan's start (`plan_started_at`, the billing period start for subscriptions). Scheduled runs match every user's searches up to their plan's limit (the oldest first); pool searches of paid and trial users are fetched before Free users', and only they get a reserve request for a brand-new search. Watchlist checks follow the same limit. Nothing is deleted when a plan shrinks.
+
+Stripe: no products or prices are set up in the dashboard. `POST /billing/checkout` (`{"region": "us"|"in", "plan", "months"}`) makes a Checkout Session with inline prices for two products the server creates on first use (`hunthq_starter`, `hunthq_pro`) and returns its `url`. `POST /billing/portal` opens Stripe's customer portal (card, invoices, cancel). `POST /billing/change` (`{"plan", "months"}`) moves a subscription to another US price, charging or crediting the difference now. `GET /billing` is the plan, usage, limits, prices and recent payments. Plans are only granted from Stripe: `POST /billing/webhook` checks the signature, then reads the session or subscription back from Stripe (so late or repeated events can't undo newer state); payments are recorded once per Checkout Session (`payments`). Subscriptions stay on for 2 days past a period end (`plans.Grace`) in case the renewal event is late. Deleting an account cancels its subscription first.
+
+Webhook events to send: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`.
 
 Users can ask for more time (`GET /trial`, `POST /trial/extension` with an optional `reason`) in the trial's last 3 days or after it ends: one pending request at a time, at most 3 per account. Admins, listed in `ADMIN_EMAILS`, see them at `GET /admin/trial-requests` (`?status=decided` for the last 50 decisions) and answer with `POST /admin/trial-requests/:id` (`{"decision": "approve" | "decline", "days": 1-90, "response": "..."}`). Approving adds the days to the later of the trial's end and now. Admin routes answer 404 to everyone else.
 
@@ -211,6 +230,8 @@ internal/ats/        recognizes Greenhouse, Lever, Ashby, Workday, ... from appl
 internal/handlers/   HTTP handlers
 internal/ingest/     stores jobs, merges duplicates, picks apply links, runs fetches
 internal/models/     Gorm models (register them in models.All for AutoMigrate)
+internal/plans/      plans (Free, trial, Starter, Pro), their limits and usage
+internal/billing/    Stripe Checkout, portal, webhooks
 internal/router/     Gin routes and API token check
 internal/scheduler/  daily fetch and weekly report schedules
 internal/sources/    JSearch, Workday and job board (Greenhouse, Lever, Ashby) fetchers

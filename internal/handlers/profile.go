@@ -13,6 +13,7 @@ import (
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/apply"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/plans"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -38,6 +39,8 @@ type profileResponse struct {
 	// The free trial and any extension request (shown in the header and
 	// the trial notice).
 	trialState
+	// Plan: the user's plan and its limits (internal/plans).
+	Plan plans.Plan `json:"plan"`
 	// IsAdmin: the user can review trial extension requests.
 	IsAdmin bool `json:"is_admin"`
 }
@@ -57,6 +60,7 @@ func (h *ProfileHandler) Get(c *gin.Context) {
 		return
 	}
 	resp.trialState = ts
+	resp.Plan = plans.Of(*user, time.Now())
 	var resume models.Resume
 	err = db.Omit("data").Where("user_id = ?", user.ID).First(&resume).Error
 	if err == nil {

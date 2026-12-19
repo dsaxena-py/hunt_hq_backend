@@ -82,7 +82,7 @@ func poolDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(models.All()...); err != nil {
 		t.Fatal(err)
 	}
-	db.Exec("TRUNCATE users, jobs, expired_jobs, postings, pool_queries, posting_hits, jsearch_usages, fetch_runs RESTART IDENTITY CASCADE")
+	db.Exec("TRUNCATE users, jobs, search_queries, workday_companies, expired_jobs, postings, pool_queries, posting_hits, jsearch_usages, fetch_runs RESTART IDENTITY CASCADE")
 	return db
 }
 
@@ -122,7 +122,10 @@ func TestPoolRun(t *testing.T) {
 	min := 150000
 	b := user("b@example.com", soon, models.SearchQuery{Role: "Sr. SWE", Location: "Brooklyn, NY", SalaryMin: &min})
 	c := user("c@example.com", soon, models.SearchQuery{Role: "Data Analyst", Location: "Bengaluru", Country: "in"})
-	user("ended@example.com", time.Now().Add(-time.Hour), models.SearchQuery{Role: "Plumber", Location: "Austin"})
+	// Trial over: the Free plan covers one search, so the second waits.
+	free := user("ended@example.com", time.Now().Add(-time.Hour),
+		models.SearchQuery{Role: "Software Engineer", Location: "New York"},
+		models.SearchQuery{Role: "Plumber", Location: "Austin"})
 
 	count := func(userID uint) int64 {
 		var n int64
@@ -134,6 +137,9 @@ func TestPoolRun(t *testing.T) {
 	// One shared NYC search (2 pages: page 1 was all new) and one Bangalore search.
 	if len(api.reqs) != 3 {
 		t.Fatalf("requests = %v, want 3", api.reqs)
+	}
+	if count(free) == 0 {
+		t.Error("a Free user's first search should still be matched from the pool")
 	}
 	if !strings.HasSuffix(api.reqs[0], "|week") {
 		t.Errorf("a first run looks back a week: %v", api.reqs[0])

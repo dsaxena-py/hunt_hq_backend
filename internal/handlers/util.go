@@ -60,3 +60,10 @@ func queryInt(c *gin.Context, key string, def, max int) int {
 	}
 	return v
 }
+
+// PlanLimit answers 402 when the user's plan doesn't allow an action (or
+// its allowance is used up). The dashboard links code plan_limit to the
+// Plans page.
+func PlanLimit(c *gin.Context, msg string) {
+	c.AbortWithStatusJSON(http.StatusPaymentRequired, gin.H{"error": msg, "code": "plan_limit"})
+}

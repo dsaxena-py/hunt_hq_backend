@@ -5,10 +5,13 @@ import (
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/billing"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/handlers"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/interview"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/mail"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/plans"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/watch"
 	"github.com/gin-gonic/gin"
@@ -31,6 +34,8 @@ type Deps struct {
 	AppURL string
 	// Loc is the app's time zone (FETCH_TIMEZONE), for the weekly report.
 	Loc *time.Location
+	// Billing takes payments through Stripe (nil or disabled without a key).
+	Billing *billing.Service
 }
 
 func New(d Deps) *gin.Engine {
@@ -67,12 +72,16 @@ func New(d Deps) *gin.Engine {
 		ResetIPLimiter:     auth.NewLimiter(30, 15*time.Minute),
 		DeleteLimiter:      auth.NewLimiter(5, 15*time.Minute),
 	}
+	if d.Billing.Enabled() {
+		account.CancelBilling = d.Billing.CancelNow
+	}
 	api.POST("/auth/password/forgot", account.ForgotPassword)
 	api.POST("/auth/password/check", account.CheckReset)
 	api.POST("/auth/password/reset", account.ResetPassword)
 
-	// Everything below needs a signed-in user. Routes with requireTrial are
-	// paused once the free trial ends.
+	// Everything below needs a signed-in user. Routes that call Claude, add
+	// searches or watched companies, or send applications check the user's
+	// plan (quota, underLimit, canApply in auth.go).
 	priv := api.Group("", requireUser(d.Auth))
 	priv.POST("/auth/signout", authH.SignOut)
 	priv.GET("/auth/me", authH.Me)
@@ -87,13 +96,20 @@ func New(d Deps) *gin.Engine {
 	admin.GET("/claude-usage", (&handlers.UsageHandler{DB: d.DB}).Get)
 	admin.GET("/jsearch", (&handlers.PoolHandler{DB: d.DB, Ingest: d.Ingest}).Get)
 
+	bill := &handlers.BillingHandler{DB: d.DB, Billing: d.Billing}
+	api.POST("/billing/webhook", bill.Webhook)
+	priv.GET("/billing", bill.Get)
+	priv.POST("/billing/checkout", bill.Checkout)
+	priv.POST("/billing/portal", bill.Portal)
+	priv.POST("/billing/change", bill.Change)
+
 	profile := &handlers.ProfileHandler{DB: d.DB, Resume: d.Resume, Trial: trial}
 	priv.GET("/profile", profile.Get)
 	priv.PUT("/profile", profile.Update)
-	priv.PUT("/profile/resume", requireTrial, profile.UploadResume)
+	priv.PUT("/profile/resume", quota(d.DB, plans.ResumeRead), profile.UploadResume)
 	priv.GET("/profile/resume", profile.DownloadResume)
 	priv.DELETE("/profile/resume", profile.DeleteResume)
-	priv.POST("/profile/resume/read", requireTrial, profile.ReadResume)
+	priv.POST("/profile/resume/read", quota(d.DB, plans.ResumeRead), profile.ReadResume)
 
 	jobs := &handlers.JobsHandler{DB: d.DB}
 	priv.GET("/jobs", jobs.List)
@@ -103,7 +119,7 @@ func New(d Deps) *gin.Engine {
 
 	review := &handlers.ResumeReviewHandler{DB: d.DB, Resume: d.Resume}
 	priv.GET("/jobs/:id/resume-review", review.Get)
-	priv.POST("/jobs/:id/resume-review", requireTrial, review.Start)
+	priv.POST("/jobs/:id/resume-review", quota(d.DB, plans.ResumeCheck), review.Start)
 	priv.PUT("/jobs/:id/resume-review/selection", review.Select)
 	priv.GET("/jobs/:id/resume.pdf", review.PDF)
 
@@ -112,7 +128,7 @@ func New(d Deps) *gin.Engine {
 		src.Match = d.Ingest.MatchNow
 	}
 	priv.GET("/search-queries", src.ListSearchQueries)
-	priv.POST("/search-queries", src.CreateSearchQuery)
+	priv.POST("/search-queries", underLimit(d.DB, &models.SearchQuery{}, func(l plans.Limits) int { return l.Searches }, "saved search", "saved searches"), src.CreateSearchQuery)
 	priv.PATCH("/search-queries/:id", src.UpdateSearchQuery)
 	priv.DELETE("/search-queries/:id", src.DeleteSearchQuery)
 	priv.GET("/workday-companies", src.ListWorkdayCompanies)
@@ -122,10 +138,10 @@ func New(d Deps) *gin.Engine {
 
 	watchH := &handlers.WatchHandler{DB: d.DB, Watch: d.Watch}
 	priv.GET("/watchlist", watchH.List)
-	priv.POST("/watchlist", requireTrial, watchH.Create)
+	priv.POST("/watchlist", underLimit(d.DB, &models.WatchedCompany{}, func(l plans.Limits) int { return l.Watchlist }, "watched company", "watched companies"), watchH.Create)
 	priv.PATCH("/watchlist/:id", watchH.Update)
 	priv.DELETE("/watchlist/:id", watchH.Delete)
-	priv.POST("/watchlist/:id/check", requireTrial, watchH.Check)
+	priv.POST("/watchlist/:id/check", watchH.Check)
 
 	alerts := &handlers.AlertsHandler{DB: d.DB}
 	priv.GET("/alerts", alerts.List)
@@ -133,7 +149,7 @@ func New(d Deps) *gin.Engine {
 
 	prepH := &handlers.InterviewHandler{DB: d.DB, Interview: d.Interview}
 	priv.GET("/jobs/:id/interview-prep", prepH.Get)
-	priv.POST("/jobs/:id/interview-prep", requireTrial, prepH.Start)
+	priv.POST("/jobs/:id/interview-prep", quota(d.DB, plans.InterviewPrep), prepH.Start)
 
 	reportH := &handlers.ReportHandler{DB: d.DB, Loc: d.Loc}
 	priv.GET("/report", reportH.Get)
@@ -144,8 +160,8 @@ func New(d Deps) *gin.Engine {
 
 	apps := &handlers.ApplicationHandler{DB: d.DB, Apply: d.Apply}
 	priv.GET("/applications", apps.List)
-	priv.POST("/applications/prepare", requireTrial, apps.Prepare)
-	priv.POST("/applications/approve", requireTrial, apps.Approve)
+	priv.POST("/applications/prepare", canApply, apps.Prepare)
+	priv.POST("/applications/approve", canApply, apps.Approve)
 	priv.GET("/applications/:id", apps.Get)
 	priv.PATCH("/applications/:id", apps.Update)
 	priv.DELETE("/applications/:id", apps.Delete)
@@ -155,14 +171,14 @@ func New(d Deps) *gin.Engine {
 	priv.POST("/extension/token", ext.Connect)
 	priv.DELETE("/extension/token", ext.Disconnect)
 	priv.GET("/jobs/:id/auto-apply", ext.JobOptions)
-	priv.POST("/jobs/:id/auto-apply", requireTrial, ext.AutoApply)
+	priv.POST("/jobs/:id/auto-apply", canApply, ext.AutoApply)
 
 	// The browser extension, with its own token.
 	extAPI := api.Group("/ext", requireExtension(d.Auth))
 	extAPI.GET("/session", ext.Session)
 	extAPI.GET("/queue", ext.Queue)
-	extAPI.POST("/applications/:id/start", requireTrial, ext.Start)
-	extAPI.POST("/applications/:id/resolve", requireTrial, ext.Resolve)
+	extAPI.POST("/applications/:id/start", canApply, ext.Start)
+	extAPI.POST("/applications/:id/resolve", canApply, ext.Resolve)
 	extAPI.GET("/applications/:id/resume", ext.Resume)
 	extAPI.GET("/applications/:id/cover-letter", ext.CoverLetter)
 	extAPI.POST("/applications/:id/status", ext.Report)

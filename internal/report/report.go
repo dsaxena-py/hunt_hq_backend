@@ -304,16 +304,15 @@ func Summary(s Stats) string {
 	return strings.Join(parts, ", ")
 }
 
-// SendWeekly alerts every user whose trial is active and who had any
-// activity last week that their weekly report is ready.
+// SendWeekly alerts every user who had any activity last week that their
+// weekly report is ready.
 func SendWeekly(ctx context.Context, db *gorm.DB, loc *time.Location) {
 	var ids []uint
 	start, end := Window(time.Now(), loc, 0)
 	err := db.WithContext(ctx).Raw(`SELECT u.id FROM users u
-		WHERE COALESCE(u.trial_ends_at, u.created_at + make_interval(days => ?)) > now()
-		AND EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = u.id AND
+		WHERE EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = u.id AND
 			((j.created_at >= ? AND j.created_at < ?) OR (j.applied_at >= ? AND j.applied_at < ?)))`,
-		models.TrialDays, start, end, start, end).Scan(&ids).Error
+		start, end, start, end).Scan(&ids).Error
 	if err != nil {
 		log.Printf("weekly report: list users: %v", err)
 		return

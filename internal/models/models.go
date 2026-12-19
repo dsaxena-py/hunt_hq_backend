@@ -26,5 +26,7 @@ func All() []any {
 		&PoolQuery{},
 		&PostingHit{},
 		&JSearchUsage{},
+		&QuotaUse{},
+		&Payment{},
 	}
 }

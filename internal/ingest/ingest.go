@@ -298,8 +298,8 @@ func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 	} else if last.ID != 0 {
 		since = last.StartedAt.Add(-5 * time.Minute)
 	}
-	var queries []models.SearchQuery
-	if err := s.DB.WithContext(ctx).Where("user_id = ? AND enabled = ?", run.UserID, true).Find(&queries).Error; err != nil {
+	queries, _, err := s.userSearches(ctx, run.UserID)
+	if err != nil {
 		fail("load search queries: %v", err)
 	}
 	for _, q := range queries {

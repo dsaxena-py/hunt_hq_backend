@@ -25,6 +25,8 @@ type AccountHandler struct {
 	ForgotEmailLimiter *auth.Limiter // reset emails sent, per address
 	ResetIPLimiter     *auth.Limiter // reset attempts per client IP
 	DeleteLimiter      *auth.Limiter // delete attempts per user
+	// CancelBilling ends the user's subscription before the account goes.
+	CancelBilling func(ctx context.Context, u *models.User) error
 }
 
 type forgotRequest struct {
@@ -172,6 +174,15 @@ func (h *AccountHandler) DeleteAccount(c *gin.Context) {
 	if h.DeleteLimiter != nil && !h.DeleteLimiter.Allow(strconv.FormatUint(uint64(u.ID), 10)) {
 		tooMany(c)
 		return
+	}
+	// A subscription is canceled first, so nobody is billed for a deleted
+	// account. Check the password before touching it.
+	if h.CancelBilling != nil && auth.CheckPassword(u.PasswordHash, req.Password) {
+		if err := h.CancelBilling(c.Request.Context(), u); err != nil {
+			c.Error(err)
+			c.JSON(http.StatusBadGateway, gin.H{"error": "Your subscription couldn't be canceled, so the account wasn't deleted. Try again in a minute."})
+			return
+		}
 	}
 	switch err := h.Auth.DeleteAccount(c.Request.Context(), u.ID, req.Password); {
 	case errors.Is(err, auth.ErrWrongPassword):

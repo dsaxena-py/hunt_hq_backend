@@ -67,6 +67,12 @@ type Config struct {
 	// Mail is the SMTP server emails go out through. Without SMTP_HOST,
 	// emails are written to the log in development and dropped in production.
 	Mail MailConfig
+
+	// Stripe (STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET; optional
+	// STRIPE_BASE_URL for tests). Without the key, nothing can be bought.
+	StripeSecretKey     string
+	StripeWebhookSecret string
+	StripeBaseURL       string
 }
 
 type MailConfig struct {
@@ -147,6 +153,9 @@ func Load() (*Config, error) {
 		ReportSchedule:       getEnvAllowEmpty("REPORT_SCHEDULE", "41 8 * * 1"),
 		AdminEmails:          emailList(os.Getenv("ADMIN_EMAILS")),
 		AppURL:               strings.TrimRight(getEnv("APP_URL", "http://localhost:3000"), "/"),
+		StripeSecretKey:      os.Getenv("STRIPE_SECRET_KEY"),
+		StripeWebhookSecret:  os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		StripeBaseURL:        os.Getenv("STRIPE_BASE_URL"),
 		Mail: MailConfig{
 			Host:     strings.TrimSpace(os.Getenv("SMTP_HOST")),
 			Port:     getEnvInt("SMTP_PORT", 587),

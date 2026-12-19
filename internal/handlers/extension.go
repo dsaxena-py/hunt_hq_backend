@@ -9,6 +9,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/apply"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/plans"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -24,7 +25,10 @@ type ExtensionHandler struct {
 // applyError maps auto apply errors to responses.
 func applyError(c *gin.Context, err error) {
 	var inc apply.IncompleteError
+	var lim apply.LimitError
 	switch {
+	case errors.As(err, &lim):
+		PlanLimit(c, lim.Msg)
 	case errors.As(err, &inc):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "completion": inc.Completion})
 	case errors.Is(err, apply.ErrNotSupported), errors.Is(err, apply.ErrNoTailored),
@@ -108,7 +112,7 @@ func (h *ExtensionHandler) JobOptions(c *gin.Context) {
 		"ats":                 job.ApplyATS,
 		"completion":          completion,
 		"extension_connected": last != nil,
-		"trial_active":        currentUser(c).TrialAt(time.Now()).Active,
+		"can_apply":           plans.Of(*currentUser(c), time.Now()).Limits.Applications > 0,
 		"has_tailored":        h.Apply.HasTailored(ctx, uid(c), id),
 		"resume_file_name":    resumeName,
 		"application":         app,
@@ -176,9 +180,9 @@ func toQueueItem(a models.Application) queueItem {
 // Queue lists approved applications waiting to be sent. GET /ext/queue
 func (h *ExtensionHandler) Queue(c *gin.Context) {
 	ctx := c.Request.Context()
-	if !currentUser(c).TrialAt(time.Now()).Active {
-		// Approved applications wait until the trial is extended.
-		c.JSON(http.StatusOK, gin.H{"applications": []queueItem{}, "blocked": "Your free trial has ended."})
+	if p := plans.Of(*currentUser(c), time.Now()); p.Limits.Applications == 0 {
+		// Approved applications wait until the user is on a plan that sends them.
+		c.JSON(http.StatusOK, gin.H{"applications": []queueItem{}, "blocked": p.ApplicationsMessage()})
 		return
 	}
 	if err := h.Apply.RequireComplete(ctx, uid(c)); err != nil {

@@ -12,10 +12,33 @@ type User struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 	Email        string    `gorm:"uniqueIndex;not null" json:"email"` // stored lowercased
 	PasswordHash string    `gorm:"not null" json:"-"`
-	// End of the free trial (TrialDays after sign-up). Not enforced yet:
-	// there are no paid plans to move to.
+	// End of the free trial (TrialDays after sign-up). Afterwards the user
+	// is on the Free plan unless they pay (see internal/plans).
 	TrialEndsAt *time.Time `json:"trial_ends_at"`
+
+	// Paid plan (PlanStarter, PlanPro), good until PlanUntil. Empty or past:
+	// the trial or the Free plan. Set only from Stripe (internal/billing).
+	Plan      string     `gorm:"not null;default:''" json:"-"`
+	PlanUntil *time.Time `json:"-"`
+	// When the current paid plan began; monthly allowances count from here.
+	PlanStartedAt *time.Time `json:"-"`
+	// PlanMonths: 1 or 3. PlanRenews: a subscription (US) rather than a
+	// one-time pass (India).
+	PlanMonths int  `gorm:"not null;default:0" json:"-"`
+	PlanRenews bool `gorm:"not null;default:false" json:"-"`
+	// Subscription state from Stripe: active, past_due, canceled, ...
+	// PlanCancels: set to end at PlanUntil.
+	SubscriptionStatus   string `gorm:"not null;default:''" json:"-"`
+	PlanCancels          bool   `gorm:"not null;default:false" json:"-"`
+	StripeCustomerID     string `gorm:"index;not null;default:''" json:"-"`
+	StripeSubscriptionID string `gorm:"index;not null;default:''" json:"-"`
 }
+
+// Paid plans.
+const (
+	PlanStarter = "starter"
+	PlanPro     = "pro"
+)
 
 // TrialDays is the length of the free trial. The frontend's Terms of
 // Service (src/lib/legal.ts) promise the same number.

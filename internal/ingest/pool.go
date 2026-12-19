@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/plans"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/jsearch"
 	"gorm.io/datatypes"
@@ -384,33 +386,76 @@ func (s *Service) matchSearch(ctx context.Context, userID uint, q models.SearchQ
 	return len(jobs), len(newJobs), len(jobs) - kept, err
 }
 
-// activeUsers are users with an enabled search or Workday company whose
-// trial hasn't ended.
+// activeUsers are users with an enabled search or Workday company. Every
+// plan, Free included, gets its searches matched from the pool.
 func (s *Service) activeUsers(ctx context.Context) ([]uint, error) {
 	var ids []uint
 	err := s.DB.WithContext(ctx).Raw(`
 		SELECT u.id FROM users u
-		WHERE COALESCE(u.trial_ends_at, u.created_at + make_interval(days => ?)) > now()
-		  AND u.id IN (
+		WHERE u.id IN (
 			SELECT user_id FROM search_queries WHERE enabled
 			UNION
 			SELECT user_id FROM workday_companies WHERE enabled)
-		ORDER BY u.id`, models.TrialDays).Scan(&ids).Error
+		ORDER BY u.id`).Scan(&ids).Error
 	return ids, err
+}
+
+// withinPlan keeps each user's first enabled searches, as many as their plan
+// allows; the rest wait (for example after moving to a smaller plan).
+func withinPlan(searches []models.SearchQuery, ps map[uint]plans.Plan) []models.SearchQuery {
+	sort.SliceStable(searches, func(i, j int) bool {
+		if searches[i].UserID != searches[j].UserID {
+			return searches[i].UserID < searches[j].UserID
+		}
+		return searches[i].ID < searches[j].ID
+	})
+	kept := searches[:0:0]
+	n := map[uint]int{}
+	for _, q := range searches {
+		p, ok := ps[q.UserID]
+		if !ok || n[q.UserID] >= p.Limits.Searches {
+			continue
+		}
+		n[q.UserID]++
+		kept = append(kept, q)
+	}
+	return kept
+}
+
+// userSearches are the user's enabled searches that their plan covers.
+func (s *Service) userSearches(ctx context.Context, userID uint) ([]models.SearchQuery, plans.Plan, error) {
+	var qs []models.SearchQuery
+	if err := s.DB.WithContext(ctx).Where("user_id = ? AND enabled", userID).Order("id").Find(&qs).Error; err != nil {
+		return nil, plans.Plan{}, err
+	}
+	ps, err := plans.ForUsers(ctx, s.DB, []uint{userID})
+	if err != nil {
+		return nil, plans.Plan{}, err
+	}
+	return withinPlan(qs, ps), ps[userID], nil
 }
 
 // refreshPool works out the distinct searches of active users, then fetches
 // the due ones, most-shared first, within this run's budget.
 func (s *Service) refreshPool(ctx context.Context, users []uint) {
 	var searches []models.SearchQuery
+	var ps map[uint]plans.Plan
 	if len(users) > 0 {
 		if err := s.DB.WithContext(ctx).Where("enabled AND user_id IN ?", users).Find(&searches).Error; err != nil {
 			log.Printf("pool: load searches: %v", err)
 			return
 		}
+		var err error
+		if ps, err = plans.ForUsers(ctx, s.DB, users); err != nil {
+			log.Printf("pool: load plans: %v", err)
+			return
+		}
+		searches = withinPlan(searches, ps)
 	}
 	counts := map[string]map[uint]bool{}
 	keys := map[string]PoolKey{}
+	// Searches someone on a paid plan or the trial has go first.
+	priority := map[string]bool{}
 	for _, q := range searches {
 		k := KeyFor(q)
 		if k.Role == "" {
@@ -421,6 +466,9 @@ func (s *Service) refreshPool(ctx context.Context, users []uint) {
 		}
 		counts[k.String()][q.UserID] = true
 		keys[k.String()] = k
+		if ps[q.UserID].Tier != plans.Free {
+			priority[k.String()] = true
+		}
 	}
 	db := s.DB.WithContext(ctx)
 	if err := db.Model(&models.PoolQuery{}).Where("users <> 0").Update("users", 0).Error; err != nil {
@@ -445,6 +493,9 @@ func (s *Service) refreshPool(ctx context.Context, users []uint) {
 	now := time.Now()
 	sort.Slice(queries, func(i, j int) bool {
 		a, b := queries[i], queries[j]
+		if priority[a.Key] != priority[b.Key] {
+			return priority[a.Key]
+		}
 		if (a.LastRunAt == nil) != (b.LastRunAt == nil) {
 			return a.LastRunAt == nil
 		}
@@ -502,11 +553,9 @@ func (s *Service) MatchNow(userID, searchID uint) {
 	if err := s.DB.WithContext(ctx).Where("user_id = ? AND enabled", userID).First(&q, searchID).Error; err != nil {
 		return
 	}
-	var active int64
-	if err := s.DB.WithContext(ctx).Model(&models.User{}).
-		Where("id = ? AND COALESCE(trial_ends_at, created_at + make_interval(days => ?)) > now()", userID, models.TrialDays).
-		Count(&active).Error; err != nil || active == 0 {
-		return
+	qs, plan, err := s.userSearches(ctx, userID)
+	if err != nil || !slices.ContainsFunc(qs, func(x models.SearchQuery) bool { return x.ID == q.ID }) {
+		return // beyond what the plan covers
 	}
 	run, err := s.begin(userID, "search")
 	if err != nil {
@@ -516,7 +565,7 @@ func (s *Service) MatchNow(userID, searchID uint) {
 	var errs []string
 	if pq, err := s.queryFor(ctx, KeyFor(q)); err != nil {
 		errs = append(errs, err.Error())
-	} else if pq.LastRunAt == nil && s.reserveLeft(ctx) {
+	} else if pq.LastRunAt == nil && plan.Tier != plans.Free && s.reserveLeft(ctx) {
 		if _, _, err := s.fetchQuery(ctx, pq, 1, true); err != nil {
 			errs = append(errs, fmt.Sprintf("jsearch %q: %v", pq.Key, err))
 		}
