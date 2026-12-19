@@ -25,6 +25,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/boards"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/jsearch"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources/workday"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/watch"
 	"github.com/gin-gonic/gin"
 )
@@ -79,9 +80,17 @@ func main() {
 	resumes := &resume.Service{DB: db}
 	interviews := &interview.Service{DB: db}
 	if cfg.AnthropicAPIKey != "" {
-		prep.Writer = apply.NewClaudeWriter(cfg.AnthropicAPIKey, cfg.ClaudeModel)
-		resumes.AI = resume.ClaudeAI{Client: claude.New(cfg.AnthropicAPIKey, cfg.ClaudeModel)}
-		interviews.AI = interview.ClaudeAI{Client: claude.New(cfg.AnthropicAPIKey, cfg.ClaudeModel)}
+		costs := &usage.Recorder{DB: db}
+		writer := apply.NewClaudeWriter(cfg.AnthropicAPIKey, cfg.ClaudeModel)
+		writer.Usage = costs
+		prep.Writer = writer
+		prep.UseBatches = cfg.PrepareBatch
+		resumeAI := claude.New(cfg.AnthropicAPIKey, cfg.ClaudeModel)
+		resumeAI.Usage = costs
+		resumes.AI = resume.ClaudeAI{Client: resumeAI}
+		interviewAI := claude.New(cfg.AnthropicAPIKey, cfg.ClaudeModel)
+		interviewAI.Usage = costs
+		interviews.AI = interview.ClaudeAI{Client: interviewAI}
 	} else {
 		log.Println("note: ANTHROPIC_API_KEY is not set; applications get profile answers only (no cover letters), and resumes aren't read or tailored")
 	}
@@ -110,6 +119,9 @@ func main() {
 	}
 	rootCtx, cancelRoot := context.WithCancel(context.Background())
 	defer cancelRoot()
+	// Collect the morning's batched applications. Runs even with batches
+	// turned off, so any still pending are finished.
+	go prep.BatchLoop(rootCtx, 2*time.Minute)
 	if cfg.WatchInterval > 0 {
 		go watcher.Loop(rootCtx, cfg.WatchInterval)
 		log.Printf("checking watched companies every %s", cfg.WatchInterval)

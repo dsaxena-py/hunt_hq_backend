@@ -14,6 +14,8 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
 )
 
 var (
@@ -94,6 +96,7 @@ func (s *Service) ResumePending(ctx context.Context) error {
 
 // Parse reads the resume now and fills in empty profile fields from it.
 func (s *Service) Parse(ctx context.Context, userID uint, version time.Time) error {
+	ctx = usage.For(ctx, userID, usage.ResumeParse)
 	db := s.DB.WithContext(ctx)
 	var r models.Resume
 	if err := db.Where("user_id = ? AND created_at = ?", userID, version).First(&r).Error; err != nil {
@@ -197,7 +200,7 @@ func (s *Service) StartReview(ctx context.Context, userID, jobID uint) (*models.
 	doc := r.Parsed.Data()
 	go func() {
 		defer s.release(key)
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		ctx, cancel := context.WithTimeout(usage.For(context.Background(), userID, usage.ResumeReview), 10*time.Minute)
 		defer cancel()
 		a, err := s.AI.Review(ctx, ReviewInput{Doc: doc, Title: job.Title, Company: job.Company, JobText: jobText(job)})
 		update := map[string]any{"status": models.ReviewReady, "error": ""}

@@ -84,6 +84,7 @@ func New(d Deps) *gin.Engine {
 	admin := priv.Group("/admin", trial.RequireAdmin)
 	admin.GET("/trial-requests", trial.ListRequests)
 	admin.POST("/trial-requests/:id", trial.Decide)
+	admin.GET("/claude-usage", (&handlers.UsageHandler{DB: d.DB}).Get)
 
 	profile := &handlers.ProfileHandler{DB: d.DB, Resume: d.Resume, Trial: trial}
 	priv.GET("/profile", profile.Get)

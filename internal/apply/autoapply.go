@@ -13,6 +13,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/docx"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -373,7 +374,9 @@ func (s *Service) Resolve(ctx context.Context, app *models.Application, fields [
 			return nil, err
 		}
 		in.Company = job.Company
-		out, err := s.Writer.Write(ctx, in)
+		// A letter only if this page has a place for one and none was written yet.
+		in.WantCoverLetter = app.CoverLetter == "" && hasCoverLetterField(answers)
+		out, err := s.Writer.Write(usage.For(ctx, app.UserID, usage.Application), in)
 		if err != nil {
 			return nil, err
 		}

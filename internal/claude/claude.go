@@ -13,6 +13,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/docx"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
 )
 
 // DefaultModel is used when no model is configured.
@@ -24,6 +25,8 @@ var ErrRefused = errors.New("claude declined this request")
 type Client struct {
 	api   anthropic.Client
 	Model string
+	// Usage records each call's cost (nil records nothing).
+	Usage *usage.Recorder
 }
 
 // New builds a client. An empty apiKey uses the SDK's default credential
@@ -92,6 +95,7 @@ func (c *Client) JSON(ctx context.Context, system string, content []Block, schem
 		}
 		return fmt.Errorf("claude: %w", err)
 	}
+	c.Usage.Record(ctx, string(resp.Model), resp.Usage, false)
 	switch resp.StopReason {
 	case anthropic.BetaStopReasonRefusal:
 		return ErrRefused

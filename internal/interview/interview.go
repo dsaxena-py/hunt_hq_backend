@@ -18,6 +18,8 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
 )
 
 var (
@@ -104,7 +106,7 @@ func (s *Service) Start(ctx context.Context, userID, jobID uint) (*models.Interv
 	}
 	go func() {
 		defer s.release(k)
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		ctx, cancel := context.WithTimeout(usage.For(context.Background(), userID, usage.InterviewPrep), 10*time.Minute)
 		defer cancel()
 		pack, err := s.AI.Prep(ctx, in)
 		update := map[string]any{"status": models.PrepReady, "error": ""}

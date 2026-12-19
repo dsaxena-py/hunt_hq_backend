@@ -38,6 +38,7 @@ type Config struct {
 	GreenhouseBaseURL string // override for testing
 	PrepareMaxPerRun  int    // applications prepared per batch (cost control)
 	AutoPrepare       bool   // prepare new auto-apply jobs after the daily fetch
+	PrepareBatch      bool   // write the morning's applications through the Batch API (half price)
 	// WatchInterval is how often watched companies' boards are checked; 0 turns it off.
 	WatchInterval time.Duration
 	// BoardsBaseURL points the Greenhouse, Lever and Ashby board readers at a
@@ -124,6 +125,7 @@ func Load() (*Config, error) {
 		GreenhouseBaseURL: os.Getenv("GREENHOUSE_BASE_URL"),
 		PrepareMaxPerRun:  getEnvInt("PREPARE_MAX_PER_RUN", 25),
 		AutoPrepare:       getEnvBool("AUTO_PREPARE", true),
+		PrepareBatch:      getEnvBool("PREPARE_BATCH", true),
 		WatchInterval:     getEnvDuration("WATCH_INTERVAL", 20*time.Minute),
 		BoardsBaseURL:     os.Getenv("BOARDS_BASE_URL"),
 		ReportSchedule:    getEnvAllowEmpty("REPORT_SCHEDULE", "41 8 * * 1"),

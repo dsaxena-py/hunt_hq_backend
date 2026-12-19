@@ -133,3 +133,22 @@ type InterviewPrep struct {
 	UsedResume bool                              `gorm:"not null;default:false" json:"used_resume"`
 	Pack       datatypes.JSONType[InterviewPack] `gorm:"type:jsonb;not null;default:'{}'" json:"pack"`
 }
+
+// ClaudeUsage is one Claude API call: who it was for, what it did and what
+// it cost, from the token counts the API reports.
+type ClaudeUsage struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	CreatedAt time.Time `gorm:"index" json:"created_at"`
+	UserID    uint      `gorm:"index;not null" json:"-"`
+	// Kind: resume_parse, resume_review, application, interview_prep.
+	Kind  string `gorm:"index;not null" json:"kind"`
+	Model string `json:"model"`
+	// Batch calls cost half.
+	Batch            bool  `json:"batch"`
+	InputTokens      int64 `json:"input_tokens"`
+	CacheWriteTokens int64 `json:"cache_write_tokens"`
+	CacheReadTokens  int64 `json:"cache_read_tokens"`
+	OutputTokens     int64 `json:"output_tokens"`
+	// CostMicros is the cost in millionths of a US dollar, at list prices.
+	CostMicros int64 `json:"cost_micros"`
+}

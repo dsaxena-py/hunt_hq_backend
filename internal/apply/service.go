@@ -13,6 +13,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ats"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -29,6 +30,10 @@ type Service struct {
 	GreenhouseBaseURL string
 	Writer            Writer // nil: no cover letters or AI answers
 	MaxPerRun         int    // limit per batch (cost control)
+	// UseBatches sends the morning run (PrepareNew) through the Message
+	// Batches API when Writer supports it: half price, results usually
+	// within an hour (CheckBatches collects them).
+	UseBatches bool
 
 	mu      sync.Mutex
 	running map[uint]bool
@@ -125,6 +130,10 @@ func (s *Service) PrepareNew(ctx context.Context, userID uint) {
 	for _, j := range jobs {
 		s.placeholder(ctx, userID, j)
 	}
+	if bw, ok := s.Writer.(BatchWriter); ok && s.UseBatches {
+		s.prepareBatched(ctx, bw, userID, jobs)
+		return
+	}
 	s.prepareAll(ctx, userID, jobs)
 }
 
@@ -158,15 +167,20 @@ func (s *Service) prepareAll(ctx context.Context, userID uint, jobs []models.Job
 			s.fail(ctx, userID, j.ID, err)
 			continue
 		}
-		if err := s.save(ctx, app); err != nil {
-			log.Printf("prepare: save job %d: %v", j.ID, err)
-			s.fail(ctx, userID, j.ID, err)
-			continue
-		}
-		// The user already asked to auto apply to this job.
-		if err := s.approveIfReady(ctx, userID, j.ID, models.AppReady); err != nil {
-			log.Printf("prepare: approve job %d: %v", j.ID, err)
-		}
+		s.complete(ctx, app)
+	}
+}
+
+// complete saves a prepared application and approves it if the user
+// already asked to auto apply.
+func (s *Service) complete(ctx context.Context, app *models.Application) {
+	if err := s.save(ctx, app); err != nil {
+		log.Printf("prepare: save job %d: %v", app.JobID, err)
+		s.fail(ctx, app.UserID, app.JobID, err)
+		return
+	}
+	if err := s.approveIfReady(ctx, app.UserID, app.JobID, models.AppReady); err != nil {
+		log.Printf("prepare: approve job %d: %v", app.JobID, err)
 	}
 }
 
@@ -193,7 +207,27 @@ func (s *Service) loadApplicant(ctx context.Context, userID uint) (Applicant, *m
 	return Applicant{Email: u.Email, Profile: p, HasResume: true}, &r, nil
 }
 
+// prepare builds the application for a job, with Claude's answers.
 func (s *Service) prepare(ctx context.Context, a Applicant, resume *models.Resume, j models.Job) (*models.Application, error) {
+	ctx = usage.For(ctx, j.UserID, usage.Application)
+	app, in, err := s.draft(ctx, a, resume, j)
+	if err != nil {
+		return nil, err
+	}
+	var out *WriteOutput
+	if in != nil {
+		if out, err = s.Writer.Write(ctx, *in); err != nil {
+			return nil, err
+		}
+	}
+	s.finish(app, out)
+	return app, nil
+}
+
+// draft reads the form and fills in what the profile answers. It returns
+// what Claude should write, or nil when nothing is left for Claude: every
+// question answered and no place on the form for a cover letter.
+func (s *Service) draft(ctx context.Context, a Applicant, resume *models.Resume, j models.Job) (*models.Application, *WriteInput, error) {
 	app := &models.Application{
 		UserID: j.UserID, JobID: j.ID, ATS: j.ApplyATS, ApplyLink: j.ApplyLink,
 	}
@@ -202,11 +236,11 @@ func (s *Service) prepare(ctx context.Context, a Applicant, resume *models.Resum
 	case ats.Greenhouse:
 		slug, id, ok := GreenhouseRef(j.ApplyLink)
 		if !ok {
-			return nil, fmt.Errorf("can't read the Greenhouse job id from %s", j.ApplyLink)
+			return nil, nil, fmt.Errorf("can't read the Greenhouse job id from %s", j.ApplyLink)
 		}
 		form, err := FetchGreenhouse(ctx, s.httpClient(), s.GreenhouseBaseURL, slug, id)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		app.Answers = form.Answers
 		app.QuestionsComplete = true
@@ -216,7 +250,7 @@ func (s *Service) prepare(ctx context.Context, a Applicant, resume *models.Resum
 	case ats.Lever, ats.Ashby:
 		app.Answers = StandardForm(j.ApplyATS)
 	default:
-		return nil, fmt.Errorf("%s applications can't be prepared automatically", j.ApplyATS)
+		return nil, nil, fmt.Errorf("%s applications can't be prepared automatically", j.ApplyATS)
 	}
 
 	FillFromProfile(app.Answers, a)
@@ -236,19 +270,36 @@ func (s *Service) prepare(ctx context.Context, a Applicant, resume *models.Resum
 			}
 		}
 	}
-	if s.Writer != nil {
-		in, err := s.writeInput(ctx, a, resume, j, jobDesc, open)
-		if err != nil {
-			return nil, err
+	// Lever and Ashby forms are only fully known on the page, where the
+	// extension may find a cover letter field, so they always get a letter.
+	wantLetter := !app.QuestionsComplete || hasCoverLetterField(app.Answers)
+	if s.Writer == nil || (len(open) == 0 && !wantLetter) {
+		return app, nil, nil
+	}
+	in, err := s.writeInput(ctx, a, resume, j, jobDesc, open)
+	if err != nil {
+		return nil, nil, err
+	}
+	in.WantCoverLetter = wantLetter
+	return app, &in, nil
+}
+
+func hasCoverLetterField(answers []models.Answer) bool {
+	for _, q := range answers {
+		if IsCoverLetter(q) {
+			return true
 		}
-		out, err := s.Writer.Write(ctx, in)
-		if err != nil {
-			return nil, err
-		}
+	}
+	return false
+}
+
+// finish adds Claude's answers (out may be nil) and works out what still
+// needs the user.
+func (s *Service) finish(app *models.Application, out *WriteOutput) {
+	if out != nil {
 		app.CoverLetter = strings.TrimSpace(out.CoverLetter)
 		applyWritten(app.Answers, out.Answers)
 	}
-
 	for i := range app.Answers {
 		q := &app.Answers[i]
 		if IsCoverLetter(*q) && q.Value == "" && app.CoverLetter != "" {
@@ -271,7 +322,6 @@ func (s *Service) prepare(ctx context.Context, a Applicant, resume *models.Resum
 	now := time.Now()
 	app.PreparedAt = &now
 	app.Status = Status(app.Answers)
-	return app, nil
 }
 
 // applyWritten copies Claude's answers onto the open questions. Answers that
@@ -310,13 +360,14 @@ func applyWritten(answers []models.Answer, written []WrittenAnswer) {
 }
 
 func (s *Service) save(ctx context.Context, app *models.Application) error {
+	// A struct condition, so a missing row is created with these keys.
 	return s.DB.WithContext(ctx).
-		Where("user_id = ? AND job_id = ?", app.UserID, app.JobID).
+		Where(models.Application{UserID: app.UserID, JobID: app.JobID}).
 		Assign(map[string]any{
 			"status": app.Status, "ats": app.ATS, "apply_link": app.ApplyLink,
 			"answers": app.Answers, "cover_letter": app.CoverLetter,
 			"questions_complete": app.QuestionsComplete, "error": "",
-			"prepared_at": app.PreparedAt, "approved_at": nil,
+			"prepared_at": app.PreparedAt, "approved_at": nil, "batch_id": "",
 		}).
 		FirstOrCreate(&models.Application{}).Error
 }

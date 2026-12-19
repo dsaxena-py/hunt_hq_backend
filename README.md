@@ -125,12 +125,14 @@ For jobs routed `auto` (Greenhouse, Lever, Ashby), the backend prepares an appli
 
 1. Reads the form's questions. Greenhouse publishes them (`boards-api.greenhouse.io`); Lever and Ashby don't, so their standard fields are prepared and custom questions are found when submitting (`questions_complete: false`).
 2. Fills what the profile covers: name, email, phone, address, links, date of birth, citizenship, education, sponsorship, work authorization, relocation, start date and salary.
-3. Sends the resume (the tailored one if you made one for this job), profile, job description and the remaining questions to Claude (`ANTHROPIC_API_KEY`), which writes a cover letter and drafts answers. It is told never to invent facts; anything it isn't sure of is flagged for review. Voluntary self-identification (EEO) questions are answered only with the choice saved in the profile, "prefer not to say" included; Claude never answers them.
+3. Sends the resume (the tailored one if you made one for this job), profile, job description and the remaining questions to Claude (`ANTHROPIC_API_KEY`), which writes a cover letter and drafts answers. Claude is skipped when the profile answered everything, and the cover letter is asked for only when the form has a field for one (or its questions aren't known yet). It is told never to invent facts; anything it isn't sure of is flagged for review. Voluntary self-identification (EEO) questions are answered only with the choice saved in the profile, "prefer not to say" included; Claude never answers them.
 4. The application is `ready` if every required answer is filled, else `needs_review`. You approve ready ones (one tap for all of them).
 
-With `AUTO_PREPARE=true`, new auto-apply jobs are prepared right after the daily fetch, at most `PREPARE_MAX_PER_RUN` per run.
+With `AUTO_PREPARE=true`, new auto-apply jobs are prepared right after the daily fetch, at most `PREPARE_MAX_PER_RUN` per run. With `PREPARE_BATCH=true` (the default) that morning run goes through Claude's Message Batches API at half price: the applications stay `preparing` (with a hidden `batch_id`) and are finished by a loop that checks every 2 minutes, usually within an hour. Any request the batch fails is written directly, and so is everything if the batch can't be sent or its results can't be read for 26 hours. Applications the user starts by hand are always written directly.
 
-Cost: roughly $0.05 to $0.10 per application with Claude Opus 5.5 at medium effort; the resume and profile are cached across a batch.
+Cost: roughly $0.05 to $0.10 per application with Claude Opus 5.5 at medium effort (half that in the morning batch); the resume and profile are cached across a batch.
+
+Every Claude call is logged with its tokens and cost in `claude_usages` (kind `resume_parse`, `resume_review`, `application` or `interview_prep`). Admins see the totals at `GET /admin/claude-usage?days=30` (1-365): total and per-user cost, by kind, the top 50 users and by day.
 
 ### Sending (auto apply)
 

@@ -11,6 +11,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
 )
 
 // DefaultModel is the Claude model that writes answers and cover letters.
@@ -25,6 +26,9 @@ type WriteInput struct {
 	Company    string
 	JobText    string // job description, plain text
 	Questions  []models.Answer
+	// WantCoverLetter asks for a cover letter. Off when the form is known
+	// to have no place for one, which saves the tokens.
+	WantCoverLetter bool
 }
 
 // WrittenAnswer is Claude's answer to one question.
@@ -50,6 +54,8 @@ type Writer interface {
 type ClaudeWriter struct {
 	client anthropic.Client
 	Model  string
+	// Usage records each call's cost (nil records nothing).
+	Usage *usage.Recorder
 }
 
 // NewClaudeWriter builds a writer. An empty apiKey uses the SDK's default
@@ -99,7 +105,9 @@ var outputSchema = map[string]any{
 // ErrRefused means Claude declined the request.
 var ErrRefused = errors.New("claude declined to write this application")
 
-func (w *ClaudeWriter) Write(ctx context.Context, in WriteInput) (*WriteOutput, error) {
+// request builds the message for one application. Write and SubmitBatch
+// send the same thing.
+func (w *ClaudeWriter) request(in WriteInput) ([]anthropic.BetaTextBlockParam, []anthropic.BetaMessageParam, anthropic.BetaOutputConfigParam) {
 	var blocks []anthropic.BetaContentBlockParamUnion
 	if len(in.ResumePDF) > 0 {
 		blocks = append(blocks, anthropic.NewBetaDocumentBlock(anthropic.BetaBase64PDFSourceParam{
@@ -113,32 +121,51 @@ func (w *ClaudeWriter) Write(ctx context.Context, in WriteInput) (*WriteOutput, 
 		CacheControl: anthropic.NewBetaCacheControlEphemeralParam(),
 	}})
 	blocks = append(blocks, anthropic.NewBetaTextBlock(jobText(in)))
-
-	resp, err := w.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
-		Model:     w.Model,
-		MaxTokens: 16000,
-		System:    []anthropic.BetaTextBlockParam{{Text: systemPrompt}},
-		Messages:  []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(blocks...)},
-		OutputConfig: anthropic.BetaOutputConfigParam{
+	return []anthropic.BetaTextBlockParam{{Text: systemPrompt}},
+		[]anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(blocks...)},
+		anthropic.BetaOutputConfigParam{
 			Effort: anthropic.BetaOutputConfigEffortMedium,
 			Format: anthropic.BetaJSONOutputFormatParam{Schema: outputSchema},
-		},
-		// If a safety classifier declines, the API retries on a fallback model.
-		Fallbacks: anthropic.BetaFallbacksParamOfDefault(),
-		Betas:     []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01},
+		}
+}
+
+const writerMaxTokens = 16000
+
+// If a safety classifier declines, the API retries on a fallback model.
+var writerBetas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
+
+func (w *ClaudeWriter) Write(ctx context.Context, in WriteInput) (*WriteOutput, error) {
+	system, msgs, oc := w.request(in)
+	resp, err := w.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
+		Model:        w.Model,
+		MaxTokens:    writerMaxTokens,
+		System:       system,
+		Messages:     msgs,
+		OutputConfig: oc,
+		Fallbacks:    anthropic.BetaFallbacksParamOfDefault(),
+		Betas:        writerBetas,
 	})
 	if err != nil {
-		var apiErr *anthropic.Error
-		if errors.As(err, &apiErr) {
-			switch apiErr.StatusCode {
-			case 401, 403:
-				return nil, fmt.Errorf("claude: API key rejected (check ANTHROPIC_API_KEY)")
-			case 429:
-				return nil, fmt.Errorf("claude: rate limited, try again later")
-			}
-		}
-		return nil, fmt.Errorf("claude: %w", err)
+		return nil, apiError(err)
 	}
+	w.Usage.Record(ctx, string(resp.Model), resp.Usage, false)
+	return decode(resp)
+}
+
+func apiError(err error) error {
+	var apiErr *anthropic.Error
+	if errors.As(err, &apiErr) {
+		switch apiErr.StatusCode {
+		case 401, 403:
+			return fmt.Errorf("claude: API key rejected (check ANTHROPIC_API_KEY)")
+		case 429:
+			return fmt.Errorf("claude: rate limited, try again later")
+		}
+	}
+	return fmt.Errorf("claude: %w", err)
+}
+
+func decode(resp *anthropic.BetaMessage) (*WriteOutput, error) {
 	switch resp.StopReason {
 	case anthropic.BetaStopReasonRefusal:
 		return nil, ErrRefused
@@ -156,6 +183,82 @@ func (w *ClaudeWriter) Write(ctx context.Context, in WriteInput) (*WriteOutput, 
 		return nil, fmt.Errorf("claude: unreadable answer: %w", err)
 	}
 	return &out, nil
+}
+
+// BatchItem is one application in a batch; ID must be unique in the batch
+// and match ^[a-zA-Z0-9_-]{1,64}$.
+type BatchItem struct {
+	ID string
+	In WriteInput
+}
+
+// BatchResult is Claude's answer for one BatchItem, or why there is none.
+type BatchResult struct {
+	Out *WriteOutput
+	Err error
+}
+
+// BatchWriter writes many applications through the Message Batches API,
+// which costs half as much and usually finishes within an hour.
+type BatchWriter interface {
+	SubmitBatch(ctx context.Context, items []BatchItem) (batchID string, err error)
+	// BatchResults returns done=false while the batch is still running.
+	// userOf maps an item ID to its user, for the usage records.
+	BatchResults(ctx context.Context, batchID string, userOf func(itemID string) uint) (done bool, results map[string]BatchResult, err error)
+}
+
+func (w *ClaudeWriter) SubmitBatch(ctx context.Context, items []BatchItem) (string, error) {
+	reqs := make([]anthropic.BetaMessageBatchNewParamsRequest, len(items))
+	for i, it := range items {
+		system, msgs, oc := w.request(it.In)
+		reqs[i] = anthropic.BetaMessageBatchNewParamsRequest{
+			CustomID: it.ID,
+			Params: anthropic.BetaMessageBatchNewParamsRequestParams{
+				Model:        w.Model,
+				MaxTokens:    writerMaxTokens,
+				System:       system,
+				Messages:     msgs,
+				OutputConfig: oc,
+				Fallbacks:    anthropic.BetaFallbacksParamOfDefault(),
+			},
+		}
+	}
+	b, err := w.client.Beta.Messages.Batches.New(ctx, anthropic.BetaMessageBatchNewParams{Requests: reqs, Betas: writerBetas})
+	if err != nil {
+		return "", apiError(err)
+	}
+	return b.ID, nil
+}
+
+func (w *ClaudeWriter) BatchResults(ctx context.Context, batchID string, userOf func(string) uint) (bool, map[string]BatchResult, error) {
+	b, err := w.client.Beta.Messages.Batches.Get(ctx, batchID, anthropic.BetaMessageBatchGetParams{Betas: writerBetas})
+	if err != nil {
+		return false, nil, apiError(err)
+	}
+	if b.ProcessingStatus != anthropic.BetaMessageBatchProcessingStatusEnded {
+		return false, nil, nil
+	}
+	results := map[string]BatchResult{}
+	stream := w.client.Beta.Messages.Batches.ResultsStreaming(ctx, batchID, anthropic.BetaMessageBatchResultsParams{Betas: writerBetas})
+	defer stream.Close()
+	for stream.Next() {
+		r := stream.Current()
+		switch r.Result.Type {
+		case "succeeded":
+			msg := r.Result.Message
+			w.Usage.Record(usage.For(ctx, userOf(r.CustomID), usage.Application), string(msg.Model), msg.Usage, true)
+			out, err := decode(&msg)
+			results[r.CustomID] = BatchResult{Out: out, Err: err}
+		case "errored":
+			results[r.CustomID] = BatchResult{Err: fmt.Errorf("claude batch: %s", r.Result.Error.Error.Message)}
+		default: // canceled, expired
+			results[r.CustomID] = BatchResult{Err: fmt.Errorf("claude batch: request %s", r.Result.Type)}
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return false, nil, apiError(err)
+	}
+	return true, results, nil
 }
 
 func applicantText(in WriteInput) string {
@@ -217,7 +320,11 @@ func jobText(in WriteInput) string {
 		}
 		b.WriteString("</questions>\n")
 	}
-	b.WriteString("\nWrite the cover letter and answer each question, using the ids above.")
+	if in.WantCoverLetter {
+		b.WriteString("\nWrite the cover letter and answer each question, using the ids above.")
+	} else {
+		b.WriteString("\nThis form has no place for a cover letter: return an empty cover_letter. Answer each question, using the ids above.")
+	}
 	return b.String()
 }
 

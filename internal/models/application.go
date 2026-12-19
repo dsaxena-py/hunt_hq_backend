@@ -85,6 +85,10 @@ type Application struct {
 	// SubmitNote is the extension's latest message (what needs the user).
 	SubmitNote string `json:"submit_note,omitempty"`
 
+	// BatchID is the Claude message batch writing this application's
+	// answers, while it is preparing (empty otherwise).
+	BatchID string `gorm:"index;not null;default:''" json:"-"`
+
 	PreparedAt  *time.Time `json:"prepared_at"`
 	ApprovedAt  *time.Time `json:"approved_at"`
 	SubmittedAt *time.Time `json:"submitted_at"`

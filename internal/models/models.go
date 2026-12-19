@@ -20,5 +20,6 @@ func All() []any {
 		&WatchedCompany{},
 		&Alert{},
 		&InterviewPrep{},
+		&ClaudeUsage{},
 	}
 }
