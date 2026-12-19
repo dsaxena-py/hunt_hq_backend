@@ -41,7 +41,8 @@ func (h *JobsHandler) List(c *gin.Context) {
 	}
 	switch c.Query("visa") {
 	case "likely":
-		q = q.Where("visa_posting <> ? AND (visa_posting = ? OR company_key IN (SELECT name_key FROM sponsor_employers WHERE filings > 0))",
+		// H-1B filings count only for US jobs (or jobs with no country).
+		q = q.Where("visa_posting <> ? AND (visa_posting = ? OR (upper(country) IN ('', 'US') AND company_key IN (SELECT name_key FROM sponsor_employers WHERE filings > 0)))",
 			models.VisaNo, models.VisaYes)
 	case "open":
 		q = q.Where("visa_posting <> ?", models.VisaNo)
