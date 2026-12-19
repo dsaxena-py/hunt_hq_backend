@@ -85,6 +85,7 @@ func New(d Deps) *gin.Engine {
 	admin.GET("/trial-requests", trial.ListRequests)
 	admin.POST("/trial-requests/:id", trial.Decide)
 	admin.GET("/claude-usage", (&handlers.UsageHandler{DB: d.DB}).Get)
+	admin.GET("/jsearch", (&handlers.PoolHandler{DB: d.DB, Ingest: d.Ingest}).Get)
 
 	profile := &handlers.ProfileHandler{DB: d.DB, Resume: d.Resume, Trial: trial}
 	priv.GET("/profile", profile.Get)
@@ -107,6 +108,9 @@ func New(d Deps) *gin.Engine {
 	priv.GET("/jobs/:id/resume.pdf", review.PDF)
 
 	src := &handlers.SourcesHandler{DB: d.DB}
+	if d.Ingest != nil {
+		src.Match = d.Ingest.MatchNow
+	}
 	priv.GET("/search-queries", src.ListSearchQueries)
 	priv.POST("/search-queries", src.CreateSearchQuery)
 	priv.PATCH("/search-queries/:id", src.UpdateSearchQuery)
@@ -135,7 +139,6 @@ func New(d Deps) *gin.Engine {
 	priv.GET("/report", reportH.Get)
 
 	fetch := &handlers.FetchHandler{DB: d.DB, Service: d.Ingest}
-	priv.POST("/fetch-runs", requireTrial, fetch.Start)
 	priv.GET("/fetch-runs", fetch.List)
 	priv.GET("/fetch-runs/:id", fetch.Get)
 

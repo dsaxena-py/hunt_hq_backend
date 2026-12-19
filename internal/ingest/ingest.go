@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -31,12 +30,21 @@ type Service struct {
 	WorkdayMaxAgeDays int
 	// JobMaxAgeDays: see DeleteOld. 0 turns it off.
 	JobMaxAgeDays int
-	// AfterScheduledFetch runs after each user's daily fetch (used to
-	// prepare applications for the new jobs).
+	// AfterScheduledFetch runs after each user's scheduled run and after a
+	// new search is matched (used to prepare applications for new jobs).
 	AfterScheduledFetch func(ctx context.Context, userID uint)
+
+	// Budget caps JSearch requests; Loc is the time zone days are counted
+	// in, and RunsLeft how many scheduled runs remain today (to share the
+	// day's budget). NextRun is when the next scheduled run starts.
+	Budget   Budget
+	Loc      *time.Location
+	RunsLeft func(now time.Time) int
+	NextRun  func() time.Time
 
 	mu      sync.Mutex
 	running map[uint]bool // users with a fetch in progress
+	runLock sync.Mutex    // one scheduled run at a time
 }
 
 // Store saves jobs, merging any that match an existing job. It returns how
@@ -206,43 +214,32 @@ func BackfillVisa(ctx context.Context, db *gorm.DB) error {
 		}).Error
 }
 
-// StartRun records a new fetch run for a user and runs it in the background.
-// It returns ErrRunInProgress if one is already running for that user.
-func (s *Service) StartRun(userID uint, trigger string) (*models.FetchRun, error) {
-	run, err := s.begin(userID, trigger)
-	if err != nil {
-		return nil, err
-	}
-	go func() {
-		// Generous limit: JSearch can take several seconds per page.
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-		defer cancel()
-		s.execute(ctx, run)
-	}()
-	return run, nil
-}
-
-// RunScheduled fetches jobs for every user with an enabled search or Workday
-// company and a free trial that hasn't ended, one user at a time.
+// RunScheduled is one scheduled run: it deletes old jobs and postings,
+// refreshes the shared pool from JSearch within the budget, then fills each
+// active user's board from the pool and their Workday companies. A run that
+// starts while another is going is skipped.
 func (s *Service) RunScheduled(ctx context.Context) {
+	if !s.runLock.TryLock() {
+		log.Printf("scheduled fetch: the previous run is still going; skipping this one")
+		return
+	}
+	defer s.runLock.Unlock()
 	if n, err := s.DeleteOld(ctx); err != nil {
 		log.Printf("scheduled fetch: delete old jobs: %v", err)
 	} else if n > 0 {
 		log.Printf("scheduled fetch: deleted %d jobs posted over %d days ago", n, s.JobMaxAgeDays)
 	}
-	var userIDs []uint
-	err := s.DB.WithContext(ctx).Raw(`
-		SELECT u.id FROM users u
-		WHERE COALESCE(u.trial_ends_at, u.created_at + make_interval(days => ?)) > now()
-		  AND u.id IN (
-			SELECT user_id FROM search_queries WHERE enabled
-			UNION
-			SELECT user_id FROM workday_companies WHERE enabled)
-		ORDER BY u.id`, models.TrialDays).Scan(&userIDs).Error
+	if n, err := s.DeleteOldPostings(ctx); err != nil {
+		log.Printf("scheduled fetch: delete old postings: %v", err)
+	} else if n > 0 {
+		log.Printf("scheduled fetch: deleted %d pool postings posted over %d days ago", n, s.JobMaxAgeDays)
+	}
+	userIDs, err := s.activeUsers(ctx)
 	if err != nil {
 		log.Printf("scheduled fetch: list users: %v", err)
 		return
 	}
+	s.refreshPool(ctx, userIDs)
 	for _, id := range userIDs {
 		run, err := s.begin(id, "schedule")
 		if err != nil {
@@ -282,6 +279,8 @@ func (s *Service) done(userID uint) {
 	s.mu.Unlock()
 }
 
+// execute fills one user's board: pool postings that changed since their
+// last finished run and match their searches, then their Workday companies.
 func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 	defer s.done(run.UserID)
 	var errs []string
@@ -291,42 +290,25 @@ func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 		errs = append(errs, msg)
 	}
 
+	var since time.Time
+	var last models.FetchRun
+	if err := s.DB.WithContext(ctx).Where("user_id = ? AND id <> ? AND finished_at IS NOT NULL AND errors = ''", run.UserID, run.ID).
+		Order("started_at DESC").Limit(1).Find(&last).Error; err != nil {
+		fail("load last run: %v", err)
+	} else if last.ID != 0 {
+		since = last.StartedAt.Add(-5 * time.Minute)
+	}
 	var queries []models.SearchQuery
 	if err := s.DB.WithContext(ctx).Where("user_id = ? AND enabled = ?", run.UserID, true).Find(&queries).Error; err != nil {
 		fail("load search queries: %v", err)
 	}
 	for _, q := range queries {
-		if s.JSearch == nil || s.JSearch.APIKey == "" {
-			fail("skipped %d JSearch queries: JSEARCH_API_KEY is not set", len(queries))
-			break
-		}
-		res, err := s.JSearch.Search(ctx, jsearch.SearchParams{
-			Query:           SearchText(q),
-			Country:         q.Country,
-			DatePosted:      q.DatePosted,
-			RemoteOnly:      q.WorkSite == models.WorkSiteRemote,
-			EmploymentTypes: q.EmploymentTypes,
-			JobRequirements: q.JobRequirements,
-			NumPages:        q.NumPages,
-		})
+		found, created, filtered, err := s.matchSearch(ctx, run.UserID, q, since)
+		run.Found += found
+		run.Created += created
+		run.Filtered += filtered
 		if err != nil {
-			fail("jsearch %q: %v", q.Query, err)
-			continue
-		}
-		run.Found += len(res.Jobs)
-		id := q.ID
-		kept := 0
-		created, err := s.store(ctx, run.UserID, res.Jobs, Origin{SearchQueryID: &id}, func(j sources.Job, site string) bool {
-			ok := Matches(q, j, site)
-			if ok {
-				kept++
-			}
-			return ok
-		})
-		run.Created += len(created)
-		run.Filtered += countValid(res.Jobs) - kept
-		if err != nil {
-			fail("store jsearch %q: %v", q.Query, err)
+			fail("match %q: %v", q.Role, err)
 		}
 	}
 
@@ -351,14 +333,7 @@ func (s *Service) execute(ctx context.Context, run *models.FetchRun) {
 			fail("store workday %s: %v", c.Name, err)
 		}
 	}
-
-	now := time.Now()
-	run.FinishedAt = &now
-	run.Errors = strings.Join(errs, "\n")
-	if err := s.DB.Save(run).Error; err != nil {
-		log.Printf("fetch run %d: save result: %v", run.ID, err)
-	}
-	log.Printf("fetch run %d (user %d) finished: %d found, %d new, %d errors", run.ID, run.UserID, run.Found, run.Created, len(errs))
+	s.finish(run, errs)
 }
 
 func countValid(jobs []sources.Job) int {

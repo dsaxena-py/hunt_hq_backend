@@ -63,6 +63,11 @@ func main() {
 		Workday:           workday.New(),
 		WorkdayMaxAgeDays: cfg.WorkdayMaxAgeDays,
 		JobMaxAgeDays:     cfg.JobMaxAgeDays,
+		Budget: ingest.Budget{Daily: cfg.JSearchDailyBudget, Monthly: cfg.JSearchMonthlyBudget,
+			Reserve: cfg.JSearchReserve, MaxPages: cfg.JSearchMaxPages},
+	}
+	if err := ingest.CloseStaleRuns(context.Background(), db); err != nil {
+		log.Printf("close unfinished fetch runs: %v", err)
 	}
 	if cfg.JSearchBaseURL != "" {
 		svc.JSearch.BaseURL = cfg.JSearchBaseURL
@@ -77,6 +82,7 @@ func main() {
 		DB:                db,
 		GreenhouseBaseURL: cfg.GreenhouseBaseURL,
 		MaxPerRun:         cfg.PrepareMaxPerRun,
+		MaxPerDay:         cfg.PrepareMaxPerDay,
 	}
 	resumes := &resume.Service{DB: db}
 	interviews := &interview.Service{DB: db}

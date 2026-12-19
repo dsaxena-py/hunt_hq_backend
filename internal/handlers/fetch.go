@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
@@ -15,20 +14,6 @@ type FetchHandler struct {
 	Service *ingest.Service
 }
 
-// Start begins a fetch across all sources in the background.
-func (h *FetchHandler) Start(c *gin.Context) {
-	run, err := h.Service.StartRun(uid(c), "manual")
-	if errors.Is(err, ingest.ErrRunInProgress) {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-		return
-	}
-	if err != nil {
-		dbError(c, err)
-		return
-	}
-	c.JSON(http.StatusAccepted, run)
-}
-
 // List returns recent fetch runs, newest first.
 func (h *FetchHandler) List(c *gin.Context) {
 	var runs []models.FetchRun
@@ -38,7 +23,13 @@ func (h *FetchHandler) List(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"fetch_runs": runs})
+	out := gin.H{"fetch_runs": runs}
+	if h.Service != nil && h.Service.NextRun != nil {
+		if t := h.Service.NextRun(); !t.IsZero() {
+			out["next_run_at"] = t
+		}
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 func (h *FetchHandler) Get(c *gin.Context) {

@@ -12,6 +12,15 @@ import (
 
 type SourcesHandler struct {
 	DB *gorm.DB
+	// Match fills the user's board from the shared job pool for a search
+	// right after it's saved (run in the background).
+	Match func(userID, searchID uint)
+}
+
+func (h *SourcesHandler) matchLater(q models.SearchQuery) {
+	if h.Match != nil && q.Enabled {
+		go h.Match(q.UserID, q.ID)
+	}
 }
 
 var validDatePosted = map[string]bool{"all": true, "today": true, "3days": true, "week": true, "month": true}
@@ -143,6 +152,7 @@ func (h *SourcesHandler) CreateSearchQuery(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
+	h.matchLater(q)
 	c.JSON(http.StatusCreated, q)
 }
 
@@ -170,6 +180,7 @@ func (h *SourcesHandler) UpdateSearchQuery(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
+	h.matchLater(q)
 	c.JSON(http.StatusOK, q)
 }
 

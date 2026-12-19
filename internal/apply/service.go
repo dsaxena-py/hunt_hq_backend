@@ -30,6 +30,9 @@ type Service struct {
 	GreenhouseBaseURL string
 	Writer            Writer // nil: no cover letters or AI answers
 	MaxPerRun         int    // limit per batch (cost control)
+	// MaxPerDay caps applications prepared automatically (PrepareNew) per
+	// user in 24 hours, however many runs there are. 0: no daily cap.
+	MaxPerDay int
 	// UseBatches sends the morning run (PrepareNew) through the Message
 	// Batches API when Writer supports it: half price, results usually
 	// within an hour (CheckBatches collects them).
@@ -122,6 +125,16 @@ func (s *Service) PrepareNew(ctx context.Context, userID uint) {
 	if err != nil {
 		log.Printf("prepare for user %d: %v", userID, err)
 		return
+	}
+	if s.MaxPerDay > 0 && len(jobs) > 0 {
+		var recent int64
+		if err := s.DB.WithContext(ctx).Model(&models.Application{}).
+			Where("user_id = ? AND created_at > ?", userID, time.Now().Add(-24*time.Hour)).Count(&recent).Error; err != nil {
+			log.Printf("prepare for user %d: %v", userID, err)
+			return
+		}
+		left := max(0, s.MaxPerDay-int(recent))
+		jobs = jobs[:min(len(jobs), left)]
 	}
 	if len(jobs) == 0 || !s.lock(userID) {
 		return

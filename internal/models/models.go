@@ -22,5 +22,9 @@ func All() []any {
 		&InterviewPrep{},
 		&ClaudeUsage{},
 		&ExpiredJob{},
+		&Posting{},
+		&PoolQuery{},
+		&PostingHit{},
+		&JSearchUsage{},
 	}
 }

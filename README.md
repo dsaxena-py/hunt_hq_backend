@@ -24,12 +24,19 @@ Go API built with [Gin](https://gin-gonic.com) and [Gorm](https://gorm.io), back
 
 ## Job fetching
 
-Every day at `FETCH_SCHEDULE` (default 8:45 in `FETCH_TIMEZONE`), Hunt HQ fetches new jobs from:
+Six times a day at `FETCH_SCHEDULE` (default every 4 hours from 0:45, in `FETCH_TIMEZONE`), Hunt HQ checks for new jobs. Users can't start a fetch themselves; JSearch is only called by these runs and, once, for a search nobody has run before.
 
-- **JSearch**, which covers LinkedIn, Indeed, Glassdoor, Monster, ZipRecruiter and company career sites through Google for Jobs. Each saved search runs once; each page (up to 10 jobs) costs one JSearch credit. Needs `JSEARCH_API_KEY`.
-- **Workday** careers sites of companies you add, e.g. `https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite`.
+**Shared job pool.** JSearch (`JSEARCH_API_KEY`; LinkedIn, Indeed, Glassdoor, Naukri and company career sites through Google for Jobs, in the US and India) is not called per user. Each run:
 
-A saved search has a job role, an optional location, a work site (`any`, `remote`, `hybrid`, `onsite`), a yearly salary range, job types (`FULLTIME`, `CONTRACTOR`, `PARTTIME`, `INTERN`) and experience levels. JSearch only filters role, location, remote, job type and experience itself, so Hunt HQ filters the rest after fetching (counted as `filtered` on the fetch run):
+1. Groups the enabled searches of users whose trial is on into distinct searches (`pool_queries`): the role normalized (case, punctuation, "Sr."/"SWE"-style abbreviations, seniority words dropped), the country, the place (nearby cities and alternate names grouped, e.g. Gurugram and Noida are "Delhi NCR", Brooklyn is "New York"; remote searches look across the country) and the experience filter. 50 users with the same search cost one request.
+2. Fetches the due ones, most-shared first, into `postings` (one row per opening, merged across searches; `posting_hits` records which search found it). A search asks only for jobs posted today (a week on its first run), and fetches its next page only when at least 6 of the page's 10 jobs were new (at most `JSEARCH_MAX_PAGES`). Searches that keep finding nothing run less often: every 4, 8, 16, then 24 hours.
+3. Fills each user's board from the pool: postings found by their search, or whose title has every word of their role in the same place, filtered by work site, salary, job type and posting date. Skipping, applying and outcomes stay on the user's own copy (`jobs`).
+
+**Budget.** Requests are counted per day in `jsearch_usages`. A run may spend its share of what's left of `JSEARCH_DAILY_BUDGET` (default 300) after `JSEARCH_RESERVE` (default 20), split across the day's remaining runs; nothing runs past `JSEARCH_MONTHLY_BUDGET` (default 9,500, for a 10,000-request plan). The reserve pays for one immediate request when someone saves a search nobody has run before; any other new or changed search is matched against the pool straight away, at no cost. Admins see usage, pool size and every shared search at `GET /admin/jsearch`.
+
+**Workday** careers sites of companies you add (e.g. `https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite`) are free and still fetched per user on each run.
+
+A saved search has a job role, an optional location, a country (`us` or `in`), a work site (`any`, `remote`, `hybrid`, `onsite`), a yearly salary range (in the country's currency), job types (`FULLTIME`, `CONTRACTOR`, `PARTTIME`, `INTERN`) and experience levels. `num_pages` is no longer used. Hunt HQ filters these from the pool (counted as `filtered` on the fetch run):
 
 - **Work site**: worked out from each posting (`work_site` on the job): hybrid if the title, location or description says so, remote if JSearch flags it or the title/location says remote, otherwise on-site. Jobs it can't place are kept.
 - **Salary**: hourly, daily, weekly and monthly pay is converted to yearly; a job is kept if its range overlaps yours. Jobs that list no salary are kept unless `salary_required` is set.
@@ -47,7 +54,7 @@ Each user signs up with an email and password (hashed with bcrypt). Signing in r
 
 New accounts get a 14-day free trial (`users.trial_ends_at`, `models.TrialDays`); accounts made before the trial existed got 14 days from the first start with this version. `GET /profile` returns `trial` (`ends_at`, `days_left`, `active`). There are no paid plans or payments yet.
 
-When the trial ends, everything that fetches jobs, calls Claude or sends applications is paused (`requireTrial` in `internal/router/auth.go` answers `402` with `"code": "trial_ended"`): the daily fetch and `POST /fetch-runs`, resume upload and reading, resume checks, preparing and approving applications, auto apply, and the extension's queue. Signing in, viewing and editing, and downloads keep working, and nothing is deleted.
+When the trial ends, everything that fetches jobs, calls Claude or sends applications is paused (`requireTrial` in `internal/router/auth.go` answers `402` with `"code": "trial_ended"`): scheduled runs and matching new searches, resume upload and reading, resume checks, preparing and approving applications, auto apply, and the extension's queue. Signing in, viewing and editing, and downloads keep working, and nothing is deleted.
 
 Users can ask for more time (`GET /trial`, `POST /trial/extension` with an optional `reason`) in the trial's last 3 days or after it ends: one pending request at a time, at most 3 per account. Admins, listed in `ADMIN_EMAILS`, see them at `GET /admin/trial-requests` (`?status=decided` for the last 50 decisions) and answer with `POST /admin/trial-requests/:id` (`{"decision": "approve" | "decline", "days": 1-90, "response": "..."}`). Approving adds the days to the later of the trial's end and now. Admin routes answer 404 to everyone else.
 
@@ -82,8 +89,7 @@ All routes are under `/api/v1`. Everything except sign-up, sign-in and the passw
 | PATCH, DELETE | `/search-queries/:id` | |
 | GET, POST | `/workday-companies` | Workday sites to check |
 | PATCH, DELETE | `/workday-companies/:id` | |
-| POST | `/fetch-runs` | Fetch now (runs in the background) |
-| GET | `/fetch-runs`, `/fetch-runs/:id` | Fetch history and errors |
+| GET | `/fetch-runs`, `/fetch-runs/:id` | Run history and errors (`trigger`: `schedule` or `search`); the list includes `next_run_at` |
 | GET | `/applications?status=` | Prepared applications, counts per status |
 | POST | `/applications/prepare` | Prepare applications (`{"job_ids": [...]}`, or empty for every waiting auto-apply job) |
 | GET, PATCH, DELETE | `/applications/:id` | View, edit answers and cover letter, discard |
@@ -102,8 +108,6 @@ curl -X POST localhost:8080/api/v1/search-queries \
 curl -X POST localhost:8080/api/v1/workday-companies \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"name": "NVIDIA", "careers_url": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite", "search_text": "growth"}'
-
-curl -X POST localhost:8080/api/v1/fetch-runs -H "Authorization: Bearer $TOKEN"
 ```
 
 ## Resume

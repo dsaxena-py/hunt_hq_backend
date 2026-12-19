@@ -111,7 +111,7 @@ func WelcomeEmail(appURL, to, firstName string, trialDays int, trialEnds time.Ti
 	e := email{
 		AppURL:      appURL,
 		Subject:     "Welcome to Hunt HQ",
-		Preheader:   fmt.Sprintf("Your %d-day free trial has started. Here’s how to get your first morning of jobs.", trialDays),
+		Preheader:   fmt.Sprintf("Your %d-day free trial has started. Here’s how to get your first jobs.", trialDays),
 		Hero:        "hero-welcome.png",
 		HeroAlt:     "A desk at sunrise with job cards on a laptop",
 		Eyebrow:     "Welcome to Hunt HQ",
@@ -119,7 +119,7 @@ func WelcomeEmail(appURL, to, firstName string, trialDays int, trialEnds time.Ti
 		TitleAccent: "already lined up.",
 		Greeting:    greeting(firstName),
 		Paragraphs: []template.HTML{
-			"Thanks for joining. Hunt HQ gathers new jobs for you every morning and gets the applications ready, so all you do is review them and say yes.",
+			"Thanks for joining. Hunt HQ gathers new jobs for you every 4 hours and gets the applications ready, so all you do is review them and say yes.",
 		},
 		Facts: []fact{
 			{"Free trial", fmt.Sprintf("%d days", trialDays)},
@@ -131,7 +131,7 @@ func WelcomeEmail(appURL, to, firstName string, trialDays int, trialEnds time.Ti
 		Steps: []step{
 			{"step-resume.png", "Upload your resume", "Hunt HQ reads it once to fill in your profile and suggest your first search."},
 			{"step-search.png", "Add a search", "Tell us the roles and places you want. We look on LinkedIn, Indeed, Glassdoor and Workday for you."},
-			{"step-morning.png", "Open it with your coffee", "New jobs arrive every morning, with applications prepared where we can. Review them and approve the ones you like."},
+			{"step-morning.png", "Open it with your coffee", "New jobs arrive every 4 hours, with applications prepared where we can. Review them and approve the ones you like."},
 		},
 		Note:   "Nothing is ever sent to an employer until you approve it.",
 		Footer: "You’re getting this because you created a Hunt HQ account with this address.",
@@ -142,7 +142,7 @@ func WelcomeEmail(appURL, to, firstName string, trialDays int, trialEnds time.Ti
 	}
 	text := fmt.Sprintf(`%s
 
-Welcome to Hunt HQ. Hunt HQ gathers new jobs for you every morning and gets the applications ready, so all you do is review them and say yes.
+Welcome to Hunt HQ. Hunt HQ gathers new jobs for you every 4 hours and gets the applications ready, so all you do is review them and say yes.
 
 Your %d-day free trial has started and runs until %s. No card needed.
 
@@ -150,7 +150,7 @@ Three steps to your first morning:
 
 1. Upload your resume. Hunt HQ reads it once to fill in your profile and suggest your first search.
 2. Add a search. Tell us the roles and places you want. We look on LinkedIn, Indeed, Glassdoor and Workday for you.
-3. Open it with your coffee. New jobs arrive every morning, with applications prepared where we can. Review them and approve the ones you like.
+3. Open it with your coffee. New jobs arrive every 4 hours, with applications prepared where we can. Review them and approve the ones you like.
 
 Get started: %s
 

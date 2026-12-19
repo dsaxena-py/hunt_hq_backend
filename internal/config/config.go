@@ -32,6 +32,14 @@ type Config struct {
 	WorkdayMaxAgeDays int
 	// JobMaxAgeDays: the daily fetch deletes untouched jobs posted longer ago (0 keeps them).
 	JobMaxAgeDays int
+	// JSearch request budget: per day, per calendar month, and the part of
+	// each day kept for brand-new searches. JSearchMaxPages caps pages per
+	// search per run.
+	JSearchDailyBudget   int
+	JSearchMonthlyBudget int
+	JSearchReserve       int
+	JSearchMaxPages      int
+	PrepareMaxPerDay     int // applications auto-prepared per user per day
 
 	// Preparing applications. Without AnthropicAPIKey, forms are still filled
 	// from the profile but there are no cover letters or drafted answers.
@@ -116,24 +124,29 @@ func Load() (*Config, error) {
 		Env:  getEnv("APP_ENV", "development"),
 		Port: getEnv("PORT", "8080"),
 
-		SignupsEnabled:    getEnvBool("SIGNUPS_ENABLED", true),
-		JSearchAPIKey:     os.Getenv("JSEARCH_API_KEY"),
-		JSearchBaseURL:    os.Getenv("JSEARCH_BASE_URL"),
-		FetchSchedule:     getEnvAllowEmpty("FETCH_SCHEDULE", "45 8 * * *"),
-		FetchTimezone:     getEnv("FETCH_TIMEZONE", "UTC"),
-		WorkdayMaxAgeDays: getEnvInt("WORKDAY_MAX_AGE_DAYS", 7),
-		JobMaxAgeDays:     getEnvInt("JOB_MAX_AGE_DAYS", 10),
-		AnthropicAPIKey:   os.Getenv("ANTHROPIC_API_KEY"),
-		ClaudeModel:       getEnv("CLAUDE_MODEL", "claude-opus-5-5"),
-		GreenhouseBaseURL: os.Getenv("GREENHOUSE_BASE_URL"),
-		PrepareMaxPerRun:  getEnvInt("PREPARE_MAX_PER_RUN", 25),
-		AutoPrepare:       getEnvBool("AUTO_PREPARE", true),
-		PrepareBatch:      getEnvBool("PREPARE_BATCH", true),
-		WatchInterval:     getEnvDuration("WATCH_INTERVAL", 20*time.Minute),
-		BoardsBaseURL:     os.Getenv("BOARDS_BASE_URL"),
-		ReportSchedule:    getEnvAllowEmpty("REPORT_SCHEDULE", "41 8 * * 1"),
-		AdminEmails:       emailList(os.Getenv("ADMIN_EMAILS")),
-		AppURL:            strings.TrimRight(getEnv("APP_URL", "http://localhost:3000"), "/"),
+		SignupsEnabled:       getEnvBool("SIGNUPS_ENABLED", true),
+		JSearchAPIKey:        os.Getenv("JSEARCH_API_KEY"),
+		JSearchBaseURL:       os.Getenv("JSEARCH_BASE_URL"),
+		FetchSchedule:        getEnvAllowEmpty("FETCH_SCHEDULE", "45 0,4,8,12,16,20 * * *"),
+		FetchTimezone:        getEnv("FETCH_TIMEZONE", "UTC"),
+		WorkdayMaxAgeDays:    getEnvInt("WORKDAY_MAX_AGE_DAYS", 7),
+		JobMaxAgeDays:        getEnvInt("JOB_MAX_AGE_DAYS", 10),
+		JSearchDailyBudget:   getEnvInt("JSEARCH_DAILY_BUDGET", 300),
+		JSearchMonthlyBudget: getEnvInt("JSEARCH_MONTHLY_BUDGET", 9500),
+		JSearchReserve:       getEnvInt("JSEARCH_RESERVE", 20),
+		JSearchMaxPages:      getEnvInt("JSEARCH_MAX_PAGES", 5),
+		PrepareMaxPerDay:     getEnvInt("PREPARE_MAX_PER_DAY", 25),
+		AnthropicAPIKey:      os.Getenv("ANTHROPIC_API_KEY"),
+		ClaudeModel:          getEnv("CLAUDE_MODEL", "claude-opus-5-5"),
+		GreenhouseBaseURL:    os.Getenv("GREENHOUSE_BASE_URL"),
+		PrepareMaxPerRun:     getEnvInt("PREPARE_MAX_PER_RUN", 25),
+		AutoPrepare:          getEnvBool("AUTO_PREPARE", true),
+		PrepareBatch:         getEnvBool("PREPARE_BATCH", true),
+		WatchInterval:        getEnvDuration("WATCH_INTERVAL", 20*time.Minute),
+		BoardsBaseURL:        os.Getenv("BOARDS_BASE_URL"),
+		ReportSchedule:       getEnvAllowEmpty("REPORT_SCHEDULE", "41 8 * * 1"),
+		AdminEmails:          emailList(os.Getenv("ADMIN_EMAILS")),
+		AppURL:               strings.TrimRight(getEnv("APP_URL", "http://localhost:3000"), "/"),
 		Mail: MailConfig{
 			Host:     strings.TrimSpace(os.Getenv("SMTP_HOST")),
 			Port:     getEnvInt("SMTP_PORT", 587),
