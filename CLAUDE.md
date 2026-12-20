@@ -49,7 +49,7 @@ Go API for Hunt HQ, built with Gin and Gorm on PostgreSQL (hosted on Supabase). 
 - Outcomes and report (`internal/report/`): `applied_at` and `outcome_at` drive the report; set `applied_at` wherever a job becomes applied. Report weeks are in `FETCH_TIMEZONE`.
 - This cloud session can't reach api.openwebninja.com or myworkdayjobs.com; test with the fixtures in `internal/sources/*/testdata` and `JSEARCH_BASE_URL` pointed at a stand-in server.
 
-- Hosting: Heroku (Go buildpack). The `// +heroku install` line in `go.mod` lists the binaries to build, and `Procfile` runs `bin/server`; keep both when adding commands. Scheduled work runs in the web process, so it must stay one dyno and not an Eco (sleeping) dyno.
+- Hosting: Heroku (Go buildpack). The `// +heroku install` line in `go.mod` lists the binaries to build, and `Procfile` runs `bin/server`; keep both when adding commands. Scheduled work runs in the web process, so it must stay one dyno and not an Eco (sleeping) dyno. Heroku kills a web process that hasn't bound `$PORT` within 60 seconds, so `main.go` listens first (503 `starting` until migrations finish) and runs the seed and backfills in the background; keep slow startup work out of that path.
 
 ## Database
 
