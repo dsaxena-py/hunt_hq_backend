@@ -17,6 +17,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 )
@@ -67,7 +68,9 @@ func Seed(ctx context.Context, db *gorm.DB) (int, error) {
 	if int(n) >= len(us) && unkeyed == 0 {
 		return 0, nil
 	}
-	res := db.WithContext(ctx).Clauses(clause.OnConflict{
+	// The insert is thousands of rows long: don't print it as slow SQL.
+	quiet := db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	res := quiet.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "country"}, {Name: "name_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{"search_key"}),
 	}).CreateInBatches(us, 500)

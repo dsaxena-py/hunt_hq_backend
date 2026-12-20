@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -54,6 +55,31 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	// Heroku stops a web process that hasn't bound $PORT within 60 seconds,
+	// and migrating over the Supabase pooler can take longer than that. So
+	// listen straight away and answer 503 until everything is set up.
+	var app atomic.Pointer[http.Handler]
+	srv := &http.Server{
+		Addr: ":" + cfg.Port,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if h := app.Load(); h != nil {
+				(*h).ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("Retry-After", "5")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"The server is starting. Try again in a few seconds.","code":"starting"}`))
+		}),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		log.Printf("listening on :%s", cfg.Port)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server: %v", err)
+		}
+	}()
+
 	db, err := database.Connect(cfg.DB, cfg.Env == "development")
 	if err != nil {
 		log.Fatalf("database: %v", err)
@@ -65,27 +91,31 @@ func main() {
 		log.Fatalf("migrate: %v", err)
 	}
 
-	if n, err := colleges.Seed(context.Background(), db); err != nil {
-		log.Printf("seed universities: %v", err)
-	} else if n > 0 {
-		log.Printf("added %d universities to the directory", n)
-	}
-	if err := ingest.BackfillWorkSite(context.Background(), db); err != nil {
-		log.Printf("backfill work site: %v", err)
-	}
-	if err := ingest.BackfillVisa(context.Background(), db); err != nil {
-		log.Printf("backfill visa: %v", err)
-	}
-	if err := companies.BackfillStaffing(context.Background(), db); err != nil {
-		log.Printf("backfill staffing: %v", err)
-	}
-	if err := india.Backfill(context.Background(), db); err != nil {
-		log.Printf("notice period backfill: %v", err)
-	}
-	capexempt.Backfill(context.Background(), db)
-	ghost.Backfill(context.Background(), db)
+	log.Println("migrated")
+
+	// Slow one-off work runs after the server is up.
 	go func() {
-		if err := match.Backfill(context.Background(), db); err != nil {
+		ctx := context.Background()
+		if n, err := colleges.Seed(ctx, db); err != nil {
+			log.Printf("seed universities: %v", err)
+		} else if n > 0 {
+			log.Printf("added %d universities to the directory", n)
+		}
+		if err := ingest.BackfillWorkSite(ctx, db); err != nil {
+			log.Printf("backfill work site: %v", err)
+		}
+		if err := ingest.BackfillVisa(ctx, db); err != nil {
+			log.Printf("backfill visa: %v", err)
+		}
+		if err := companies.BackfillStaffing(ctx, db); err != nil {
+			log.Printf("backfill staffing: %v", err)
+		}
+		if err := india.Backfill(ctx, db); err != nil {
+			log.Printf("notice period backfill: %v", err)
+		}
+		capexempt.Backfill(ctx, db)
+		ghost.Backfill(ctx, db)
+		if err := match.Backfill(ctx, db); err != nil {
 			log.Printf("backfill match scores: %v", err)
 		}
 	}()
@@ -288,25 +318,16 @@ func main() {
 		go deadlines.Loop(rootCtx, cfg.DigestInterval)
 	}
 
-	srv := &http.Server{
-		Addr: ":" + cfg.Port,
-		Handler: router.New(router.Deps{
-			DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews, Mock: mocks, Ghost: ghosts, Offer: offers, College: pages, Essays: essays,
-			SignupsEnabled: cfg.SignupsEnabled, AdminEmails: cfg.AdminEmails, Loc: loc,
-			Mail: mailer, AppURL: cfg.AppURL, Billing: payments,
-		}),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	var h http.Handler = router.New(router.Deps{
+		DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews, Mock: mocks, Ghost: ghosts, Offer: offers, College: pages, Essays: essays,
+		SignupsEnabled: cfg.SignupsEnabled, AdminEmails: cfg.AdminEmails, Loc: loc,
+		Mail: mailer, AppURL: cfg.AppURL, Billing: payments,
+	})
+	app.Store(&h)
+	log.Println("ready")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-
-	go func() {
-		log.Printf("listening on :%s", cfg.Port)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("server: %v", err)
-		}
-	}()
 
 	<-ctx.Done()
 	log.Println("shutting down")
