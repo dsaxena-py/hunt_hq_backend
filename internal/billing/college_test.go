@@ -18,11 +18,12 @@ func TestCollegeOffers(t *testing.T) {
 	}
 	for _, region := range []string{US, India} {
 		os := OffersFor(plans.College, region)
-		if len(os) != 4 {
+		if len(os) != 6 {
 			t.Fatalf("%s: %d college offers", region, len(os))
 		}
 		for _, o := range os {
-			if !strings.HasPrefix(o.Plan, "college_") || (o.Region == India) == o.Renews {
+			// One-time passes everywhere: an application season, no renewal.
+			if !strings.HasPrefix(o.Plan, "college_") || o.Renews || (o.Months != 1 && o.Months != 3 && o.Months != 6) {
 				t.Errorf("offer %+v", o)
 			}
 		}
@@ -55,6 +56,11 @@ func TestCollegePassGrant(t *testing.T) {
 	if g["plan"] != models.PlanCollegePro || !g["plan_until"].(time.Time).Equal(now.AddDate(0, 1, 0)) {
 		t.Errorf("jobs pro -> college pro: %v", g)
 	}
+	// A season pass lasts six months.
+	season, ok := FindOffer(US, models.PlanCollegeStarter, 6)
+	if g = passGrant(models.User{}, season, now); !ok || !g["plan_until"].(time.Time).Equal(now.AddDate(0, 6, 0)) || g["plan_renews"] != false {
+		t.Errorf("season pass: %v", g)
+	}
 }
 
 func TestCollegeCheckout(t *testing.T) {
@@ -66,7 +72,8 @@ func TestCollegeCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	form := f.created[len(f.created)-1]
-	if form.Get("line_items[0][price_data][product]") != "hunthq_college_pro" || form.Get("metadata[plan]") != "college_pro" {
+	if form.Get("line_items[0][price_data][product]") != "hunthq_college_pro" || form.Get("metadata[plan]") != "college_pro" ||
+		form.Get("mode") != "payment" || form.Get("line_items[0][price_data][recurring][interval]") != "" {
 		t.Errorf("college checkout form: %v", form)
 	}
 	if !f.products["hunthq_college_pro"] {

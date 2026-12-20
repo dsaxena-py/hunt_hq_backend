@@ -190,7 +190,7 @@ func TestCollegeRoutes(t *testing.T) {
 
 	// Billing in College mode: College plans in US dollars, even from France.
 	_, out = call("GET", "/billing", "")
-	if out["product"] != "college" || out["region"] != "us" || len(out["offers"].([]any)) != 4 || out["college_tiers"] == nil {
+	if out["product"] != "college" || out["region"] != "us" || len(out["offers"].([]any)) != 6 || out["college_tiers"] == nil {
 		t.Errorf("college billing: %v", out)
 	}
 	if u := out["college_usage"].(map[string]any); u["programs"] != float64(14) {

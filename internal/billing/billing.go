@@ -4,7 +4,8 @@
 // US prices are subscriptions (monthly or every 3 months). India prices are
 // one-time passes in rupees for 1 or 3 months, with no renewal, because
 // Indian card rules make recurring charges unreliable. India passes need an
-// Indian card; others are refunded.
+// Indian card; others are refunded. College plans are one-time passes
+// everywhere (1, 3 or 6 months), in rupees in India and US dollars elsewhere.
 //
 // Prices are defined here, not in the Stripe dashboard: Checkout gets
 // inline price data for two products (hunthq_starter, hunthq_pro) that are
@@ -57,15 +58,20 @@ var Offers = []Offer{
 	{India, models.PlanStarter, 3, 199900, "inr", false},
 	{India, models.PlanPro, 1, 149900, "inr", false},
 	{India, models.PlanPro, 3, 399900, "inr", false},
-	// College hunt. Students outside India pay the US prices.
-	{US, models.PlanCollegeStarter, 1, 1900, "usd", true},
-	{US, models.PlanCollegeStarter, 3, 4900, "usd", true},
-	{US, models.PlanCollegePro, 1, 3900, "usd", true},
-	{US, models.PlanCollegePro, 3, 9900, "usd", true},
-	{India, models.PlanCollegeStarter, 1, 79900, "inr", false},
-	{India, models.PlanCollegeStarter, 3, 199900, "inr", false},
-	{India, models.PlanCollegePro, 1, 149900, "inr", false},
-	{India, models.PlanCollegePro, 3, 399900, "inr", false},
+	// College hunt: one-time passes for 1, 3 or 6 months (an application
+	// season), never renewing. Students outside India pay in US dollars.
+	{US, models.PlanCollegeStarter, 1, 900, "usd", false},
+	{US, models.PlanCollegeStarter, 3, 2400, "usd", false},
+	{US, models.PlanCollegeStarter, 6, 3900, "usd", false},
+	{US, models.PlanCollegePro, 1, 1900, "usd", false},
+	{US, models.PlanCollegePro, 3, 4900, "usd", false},
+	{US, models.PlanCollegePro, 6, 7900, "usd", false},
+	{India, models.PlanCollegeStarter, 1, 29900, "inr", false},
+	{India, models.PlanCollegeStarter, 3, 79900, "inr", false},
+	{India, models.PlanCollegeStarter, 6, 129900, "inr", false},
+	{India, models.PlanCollegePro, 1, 59900, "inr", false},
+	{India, models.PlanCollegePro, 3, 149900, "inr", false},
+	{India, models.PlanCollegePro, 6, 249900, "inr", false},
 }
 
 // CollegeRegion is where a College student pays: India in rupees, everyone
