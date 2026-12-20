@@ -133,6 +133,14 @@ func New(d Deps) *gin.Engine {
 	priv.POST("/college/letters", college.AddLetter)
 	priv.PATCH("/college/letters/:id", college.UpdateLetter)
 	priv.DELETE("/college/letters/:id", college.DeleteLetter)
+	priv.GET("/college/visas", college.Visas)
+	priv.GET("/college/visas/:country", college.Visa)
+	priv.PUT("/college/visas/:country", college.SaveVisa)
+	priv.GET("/college/scholarships", college.Scholarships)
+	priv.POST("/college/scholarships", college.AddScholarship)
+	priv.PATCH("/college/scholarships/:id", college.UpdateScholarship)
+	priv.DELETE("/college/scholarships/:id", college.DeleteScholarship)
+	priv.GET("/college/compare", college.Compare)
 
 	trial := &handlers.TrialHandler{DB: d.DB, Admins: d.AdminEmails}
 	priv.GET("/trial", trial.Get)

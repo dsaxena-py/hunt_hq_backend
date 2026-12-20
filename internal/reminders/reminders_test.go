@@ -64,6 +64,7 @@ func TestSendDue(t *testing.T) {
 	t.Cleanup(func() {
 		for _, u := range []models.User{student, jobs} {
 			db.Where("user_id = ?", u.ID).Delete(&models.CollegeProgram{})
+			db.Where("user_id = ?", u.ID).Delete(&models.Scholarship{})
 			db.Delete(&u)
 		}
 	})
@@ -90,7 +91,7 @@ func TestSendDue(t *testing.T) {
 		t.Fatalf("SendDue = %d, %v", n, err)
 	}
 	m := box.msgs[0]
-	if m.To != student.Email || m.Subject != "Deadline coming up: Soon University" || !strings.Contains(m.Text, "in 7 days") ||
+	if m.To != student.Email || m.Subject != "Coming up: Soon University" || !strings.Contains(m.Text, "in 7 days") ||
 		strings.Contains(m.Text, "Later University") || strings.Contains(m.Text, "Sent University") ||
 		!strings.Contains(m.Headers["List-Unsubscribe"], "list=deadlines") {
 		t.Fatalf("email: %q %v\n%s", m.Subject, m.Headers, m.Text)
@@ -107,6 +108,23 @@ func TestSendDue(t *testing.T) {
 	db.Model(&soon).Update("deadline", "2027-01-10")
 	if n, _ := s.SendDue(ctx, morning.AddDate(0, 0, 5)); n != 1 {
 		t.Errorf("changed deadline: %d", n)
+	}
+
+	// Offers to answer and scholarship deadlines, in one email.
+	offer := add(student, "Offer University", "", models.ProgramAdmitted)
+	db.Model(&offer).Update("reply_by", "2027-01-15")
+	db.Create(&models.Scholarship{UserID: student.ID, Name: "Merit Award", Provider: "Some Foundation", Deadline: "2027-01-14", Status: models.ScholarshipApplying})
+	db.Create(&models.Scholarship{UserID: student.ID, Name: "Won Award", Deadline: "2027-01-14", Status: models.ScholarshipAwarded})
+	if n, _ := s.SendDue(ctx, morning.AddDate(0, 0, 7)); n != 1 {
+		t.Fatalf("offer and scholarship: %d", n)
+	}
+	m = box.msgs[len(box.msgs)-1]
+	if !strings.Contains(m.Text, "Reply to the offer by Jan 15, 2027 (in 7 days)") || !strings.Contains(m.Text, "Some Foundation · Scholarship deadline Jan 14, 2027 (in 6 days)") ||
+		strings.Contains(m.Text, "Won Award") || !strings.Contains(m.Text, "/college/scholarships") {
+		t.Errorf("offer and scholarship email:\n%s", m.Text)
+	}
+	if n, _ := s.SendDue(ctx, morning.AddDate(0, 0, 7).Add(time.Hour)); n != 0 {
+		t.Errorf("sent the offer step twice")
 	}
 
 	var token string

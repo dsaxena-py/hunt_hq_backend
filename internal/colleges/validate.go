@@ -129,6 +129,9 @@ func CleanProfile(p *models.CollegeProfile, now time.Time) error {
 	if p.Budget != nil && p.BudgetCurrency == "" {
 		return bad("Choose the budget's currency.")
 	}
+	if p.Citizenship, err = Citizenship(p.Citizenship); err != nil {
+		return err
+	}
 
 	fields := []string{}
 	for _, f := range p.TargetFields {
@@ -189,6 +192,15 @@ type ProgramInput struct {
 	Deadline *string `json:"deadline"`
 	Status   *string `json:"status"`
 	Notes    *string `json:"notes"`
+
+	// Costs and the offer. Send a field to change it; null clears a number
+	// only with its Clear flag (JSON can't tell null from missing).
+	TuitionYear    *int     `json:"tuition_year"`
+	LivingYear     *int     `json:"living_year"`
+	CostCurrency   *string  `json:"cost_currency"`
+	DurationMonths *int     `json:"duration_months"`
+	ReplyBy        *string  `json:"reply_by"`
+	Clear          []string `json:"clear"`
 }
 
 // Apply checks the input and copies it onto p. It reports whether the
@@ -221,6 +233,49 @@ func (in ProgramInput) Apply(p *models.CollegeProgram) (bool, error) {
 			return false, err
 		}
 	}
+	for _, f := range in.Clear {
+		switch f {
+		case "tuition_year":
+			p.TuitionYear = nil
+		case "living_year":
+			p.LivingYear = nil
+		case "duration_months":
+			p.DurationMonths = nil
+		}
+	}
+	if err = amount(in.TuitionYear, "Tuition"); err != nil {
+		return false, err
+	}
+	if err = amount(in.LivingYear, "Living costs"); err != nil {
+		return false, err
+	}
+	if in.TuitionYear != nil {
+		p.TuitionYear = in.TuitionYear
+	}
+	if in.LivingYear != nil {
+		p.LivingYear = in.LivingYear
+	}
+	if in.CostCurrency != nil {
+		c := strings.ToUpper(strings.TrimSpace(*in.CostCurrency))
+		if err = oneOf(c, Currencies, "currency"); err != nil {
+			return false, err
+		}
+		p.CostCurrency = c
+	}
+	if (p.TuitionYear != nil || p.LivingYear != nil) && p.CostCurrency == "" {
+		return false, bad("Choose the currency of the costs.")
+	}
+	if in.DurationMonths != nil {
+		if *in.DurationMonths < 1 || *in.DurationMonths > 120 {
+			return false, bad("Length must be between 1 and 120 months.")
+		}
+		p.DurationMonths = in.DurationMonths
+	}
+	if in.ReplyBy != nil {
+		if p.ReplyBy, err = Date(*in.ReplyBy, "Reply-by date"); err != nil {
+			return false, err
+		}
+	}
 	changed := false
 	if in.Status != nil && *in.Status != p.Status {
 		if err = oneOf(*in.Status, models.ProgramStatuses, "status"); err != nil {
@@ -229,4 +284,26 @@ func (in ProgramInput) Apply(p *models.CollegeProgram) (bool, error) {
 		p.Status, changed = *in.Status, true
 	}
 	return changed, nil
+}
+
+// Citizenship checks an ISO 3166-1 alpha-2 code ("" allowed).
+func Citizenship(s string) (string, error) {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	if s == "" {
+		return "", nil
+	}
+	if len(s) != 2 || s[0] < 'A' || s[0] > 'Z' || s[1] < 'A' || s[1] > 'Z' {
+		return "", bad("Choose your citizenship from the list.")
+	}
+	return s, nil
+}
+
+// maxAmount caps money fields (whole units; 1 billion covers rupees).
+const maxAmount = 1_000_000_000
+
+func amount(v *int, what string) error {
+	if v != nil && (*v < 0 || *v > maxAmount) {
+		return bad("%s must be between 0 and %d.", what, maxAmount)
+	}
+	return nil
 }

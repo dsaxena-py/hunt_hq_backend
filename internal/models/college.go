@@ -56,6 +56,8 @@ type CollegeProfile struct {
 	// Yearly budget for tuition and living, in BudgetCurrency.
 	Budget         *int   `json:"budget"`
 	BudgetCurrency string `gorm:"not null;default:''" json:"budget_currency"`
+	// Citizenship: ISO 3166-1 alpha-2 code or "" (for the visa steps).
+	Citizenship string `gorm:"not null;default:''" json:"citizenship"`
 }
 
 // Ready: enough is filled in to leave College onboarding.
@@ -129,6 +131,17 @@ type CollegeProgram struct {
 	Checklist datatypes.JSONSlice[ChecklistItem] `gorm:"type:jsonb;not null;default:'[]'" json:"checklist"`
 	// RemindedFor is the last deadline reminder sent ("2027-01-15:7").
 	RemindedFor string `gorm:"not null;default:''" json:"-"`
+
+	// Costs and the offer, as the student enters them (for comparing
+	// admits). Amounts are whole units of CostCurrency per year.
+	TuitionYear    *int   `json:"tuition_year"`
+	LivingYear     *int   `json:"living_year"`
+	CostCurrency   string `gorm:"not null;default:''" json:"cost_currency"`
+	DurationMonths *int   `json:"duration_months"`
+	// ReplyBy: the date to answer an offer by (YYYY-MM-DD or "").
+	ReplyBy string `gorm:"not null;default:''" json:"reply_by"`
+	// ReplyRemindedFor is the last reply-by reminder sent.
+	ReplyRemindedFor string `gorm:"not null;default:''" json:"-"`
 }
 
 // Program page read statuses.

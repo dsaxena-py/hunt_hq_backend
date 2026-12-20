@@ -349,30 +349,30 @@ Hunt HQ
 	return Message{To: to, Subject: e.Subject, Text: text, HTML: html}, nil
 }
 
-// DeadlineEmail reminds a College hunt student of application deadlines
-// coming up on their shortlist.
+// DeadlineEmail reminds a College hunt student of dates coming up:
+// application and scholarship deadlines, and dates to answer offers by.
 func DeadlineEmail(appURL, to, firstName string, programs []JobRow, unsubscribe, oneClick string) (Message, error) {
-	subject := "Application deadlines coming up"
+	subject := "Dates coming up on your college list"
 	if len(programs) == 1 {
-		subject = "Deadline coming up: " + programs[0].Title
+		subject = "Coming up: " + programs[0].Title
 		if len([]rune(subject)) > 90 {
-			subject = "An application deadline is coming up"
+			subject = "A date is coming up on your college list"
 		}
 	}
 	e := email{
 		AppURL:      appURL,
 		Subject:     subject,
-		Preheader:   "A reminder of what's due soon on your college shortlist.",
+		Preheader:   "A reminder of what's due soon on your college list.",
 		Eyebrow:     "Deadlines",
 		Title:       "Coming up",
-		TitleAccent: "on your shortlist.",
+		TitleAccent: "on your college list.",
 		Greeting:    greeting(firstName),
 		Paragraphs: []template.HTML{
-			"These programs on your shortlist have deadlines soon, by the dates you saved. Check each university&rsquo;s site for the exact time and time zone.",
+			"These dates are coming up, as you saved them in Hunt HQ. Check each university&rsquo;s or provider&rsquo;s site for the exact time and time zone.",
 		},
 		Jobs:        programs,
 		Button:      &button{Label: "Open your deadlines", URL: appURL + "/college/deadlines"},
-		Footer:      "You’re getting this because you track programs in Hunt HQ College. You can turn these emails off on your profile in Hunt HQ, or unsubscribe below.",
+		Footer:      "You’re getting this because you track programs or scholarships in Hunt HQ College. You can turn these emails off on your profile in Hunt HQ, or unsubscribe below.",
 		Unsubscribe: unsubscribe,
 	}
 	html, err := e.render()
@@ -380,7 +380,7 @@ func DeadlineEmail(appURL, to, firstName string, programs []JobRow, unsubscribe,
 		return Message{}, err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n\nThese programs on your shortlist have deadlines soon, by the dates you saved. Check each university's site for the exact time and time zone.\n\n", e.Greeting)
+	fmt.Fprintf(&b, "%s\n\nThese dates are coming up, as you saved them in Hunt HQ. Check each university's or provider's site for the exact time and time zone.\n\n", e.Greeting)
 	for _, p := range programs {
 		fmt.Fprintf(&b, "%s\n%s\n%s\n\n", p.Title, p.Meta, p.URL)
 	}

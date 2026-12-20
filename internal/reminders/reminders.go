@@ -1,12 +1,14 @@
-// Package reminders emails College hunt students about application
-// deadlines on their shortlist: 14, 7 and 2 days before each, once per
-// step, in the morning of the student's market.
+// Package reminders emails College hunt students about dates coming up:
+// application deadlines on their shortlist, scholarship deadlines and the
+// dates to answer offers by. 14, 7 and 2 days before each, once per step,
+// in the morning of the student's market.
 package reminders
 
 import (
 	"context"
 	"fmt"
 	"log"
+	"sort"
 	"time"
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/digest"
@@ -93,9 +95,11 @@ func (s *Service) SendDue(ctx context.Context, now time.Time) (int, error) {
 	err := s.DB.WithContext(ctx).Raw(`SELECT u.id, u.email, u.ip_country, u.email_token,
 			COALESCE(p.country, '') AS country, COALESCE(p.first_name, '') AS first_name
 		FROM users u LEFT JOIN profiles p ON p.user_id = u.id
-		WHERE u.deadline_email AND u.mode = 'college'
-			AND EXISTS (SELECT 1 FROM college_programs c WHERE c.user_id = u.id AND c.status IN ? AND c.deadline BETWEEN ? AND ?)`,
-		[]string{models.ProgramResearching, models.ProgramApplying}, from, to).Scan(&users).Error
+		WHERE u.deadline_email AND u.mode = 'college' AND (
+			EXISTS (SELECT 1 FROM college_programs c WHERE c.user_id = u.id AND c.status IN ? AND c.deadline BETWEEN ? AND ?)
+			OR EXISTS (SELECT 1 FROM college_programs c WHERE c.user_id = u.id AND c.status = ? AND c.reply_by BETWEEN ? AND ?)
+			OR EXISTS (SELECT 1 FROM scholarships s WHERE s.user_id = u.id AND s.status IN ? AND s.deadline BETWEEN ? AND ?))`,
+		openPrograms, from, to, models.ProgramAdmitted, from, to, openScholarships, from, to).Scan(&users).Error
 	if err != nil {
 		return 0, err
 	}
@@ -117,32 +121,86 @@ func (s *Service) SendDue(ctx context.Context, now time.Time) (int, error) {
 	return sent, nil
 }
 
-func (s *Service) sendOne(ctx context.Context, u candidate, local time.Time, from, to string) (bool, error) {
+var (
+	openPrograms     = []string{models.ProgramResearching, models.ProgramApplying}
+	openScholarships = []string{models.ScholarshipResearching, models.ScholarshipApplying}
+)
+
+// dated is one date to remind about, claimed through its own column.
+type dated struct {
+	model  any
+	id     uint
+	column string // reminded_for or reply_reminded_for
+	prev   string
+	date   string
+	title  string
+	what   string // "Deadline", "Scholarship deadline", "Reply to the offer by"
+	detail string
+	url    string
+}
+
+func (s *Service) dates(ctx context.Context, userID uint, from, to string) ([]dated, error) {
 	db := s.DB.WithContext(ctx)
+	var out []dated
 	var programs []models.CollegeProgram
 	err := db.Select("id", "university", "program", "deadline", "reminded_for").
-		Where("user_id = ? AND status IN ? AND deadline BETWEEN ? AND ?", u.ID,
-			[]string{models.ProgramResearching, models.ProgramApplying}, from, to).
-		Order("deadline, id").Find(&programs).Error
+		Where("user_id = ? AND status IN ? AND deadline BETWEEN ? AND ?", userID, openPrograms, from, to).
+		Find(&programs).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range programs {
+		out = append(out, dated{&models.CollegeProgram{}, p.ID, "reminded_for", p.RemindedFor, p.Deadline, p.University, "Deadline", p.Program,
+			fmt.Sprintf("%s/college/programs/%d", s.AppURL, p.ID)})
+	}
+	programs = nil
+	err = db.Select("id", "university", "program", "reply_by", "reply_reminded_for").
+		Where("user_id = ? AND status = ? AND reply_by BETWEEN ? AND ?", userID, models.ProgramAdmitted, from, to).
+		Find(&programs).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range programs {
+		out = append(out, dated{&models.CollegeProgram{}, p.ID, "reply_reminded_for", p.ReplyRemindedFor, p.ReplyBy, p.University, "Reply to the offer by", p.Program,
+			fmt.Sprintf("%s/college/programs/%d", s.AppURL, p.ID)})
+	}
+	var scholarships []models.Scholarship
+	err = db.Select("id", "name", "provider", "deadline", "reminded_for").
+		Where("user_id = ? AND status IN ? AND deadline BETWEEN ? AND ?", userID, openScholarships, from, to).
+		Find(&scholarships).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, sc := range scholarships {
+		out = append(out, dated{&models.Scholarship{}, sc.ID, "reminded_for", sc.RemindedFor, sc.Deadline, sc.Name, "Scholarship deadline", sc.Provider,
+			s.AppURL + "/college/scholarships"})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].date < out[j].date })
+	return out, nil
+}
+
+func (s *Service) sendOne(ctx context.Context, u candidate, local time.Time, from, to string) (bool, error) {
+	db := s.DB.WithContext(ctx)
+	items, err := s.dates(ctx, u.ID, from, to)
 	if err != nil {
 		return false, err
 	}
 	var rows []mail.JobRow
-	for _, p := range programs {
-		days, ok := daysUntil(p.Deadline, local)
+	for _, d := range items {
+		days, ok := daysUntil(d.date, local)
 		step := Step(days)
 		if !ok || step == 0 {
 			continue
 		}
-		key := fmt.Sprintf("%s:%d", p.Deadline, step)
-		if p.RemindedFor == key {
+		key := fmt.Sprintf("%s:%d", d.date, step)
+		if d.prev == key {
 			continue
 		}
 		if len(rows) >= MaxPrograms {
 			break // the rest go out in the next email
 		}
 		// Claim the reminder first, so a second server or a retry doesn't send it twice.
-		res := db.Model(&models.CollegeProgram{}).Where("id = ? AND reminded_for = ?", p.ID, p.RemindedFor).Update("reminded_for", key)
+		res := db.Model(d.model).Where("id = ? AND "+d.column+" = ?", d.id, d.prev).Update(d.column, key)
 		if res.Error != nil {
 			return false, res.Error
 		}
@@ -153,13 +211,13 @@ func (s *Service) sendOne(ctx context.Context, u candidate, local time.Time, fro
 		if when == "" {
 			when = fmt.Sprintf("in %d days", days)
 		}
-		meta := p.Program
+		meta := d.detail
 		if meta != "" {
 			meta += " · "
 		}
-		date, _ := time.Parse("2006-01-02", p.Deadline)
-		meta += fmt.Sprintf("Deadline %s (%s)", date.Format("Jan 2, 2006"), when)
-		rows = append(rows, mail.JobRow{Title: p.University, Meta: meta, URL: fmt.Sprintf("%s/college/programs/%d", s.AppURL, p.ID)})
+		date, _ := time.Parse("2006-01-02", d.date)
+		meta += fmt.Sprintf("%s %s (%s)", d.what, date.Format("Jan 2, 2006"), when)
+		rows = append(rows, mail.JobRow{Title: d.title, Meta: meta, URL: d.url})
 	}
 	if len(rows) == 0 {
 		return false, nil

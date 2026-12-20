@@ -195,7 +195,8 @@ func (h *CollegeHandler) program(c *gin.Context) (*models.CollegeProgram, bool) 
 
 // programColumns are the ones the student edits; saving only these never
 // overwrites a page read finishing at the same time.
-var programColumns = []string{"program", "level", "link", "deadline", "status", "status_at", "notes", "updated_at"}
+var programColumns = []string{"program", "level", "link", "deadline", "status", "status_at", "notes",
+	"tuition_year", "living_year", "cost_currency", "duration_months", "reply_by", "updated_at"}
 
 // GetProgram is one program with its test checks. GET /college/programs/:id
 func (h *CollegeHandler) GetProgram(c *gin.Context) {
@@ -213,12 +214,23 @@ func (h *CollegeHandler) GetProgram(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
+	scholarships, err := h.scholarshipViews(c, "program_id = ?", p.ID)
+	if err != nil {
+		dbError(c, err)
+		return
+	}
+	plain := make([]models.Scholarship, len(scholarships))
+	for i, s := range scholarships {
+		plain[i] = s.Scholarship
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"program":  p,
-		"checks":   colleges.TestChecks(p.Details.Data().Tests, prof.Tests),
-		"can_read": h.Reader != nil && h.Reader.Enabled(),
-		"essays":   essays,
-		"letters":  letters,
+		"program":      p,
+		"checks":       colleges.TestChecks(p.Details.Data().Tests, prof.Tests),
+		"can_read":     h.Reader != nil && h.Reader.Enabled(),
+		"essays":       essays,
+		"letters":      letters,
+		"scholarships": scholarships,
+		"offer":        colleges.CompareOffer(*p, plain),
 	})
 }
 
@@ -383,12 +395,15 @@ func (h *CollegeHandler) DeleteProgram(c *gin.Context) {
 	if !ok {
 		return
 	}
-	// Its letters go with it; essays stay, no longer tied to it.
+	// Its letters go with it; essays and scholarships stay, no longer tied to it.
 	err := h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("user_id = ? AND program_id = ?", uid(c), p.ID).Delete(&models.LetterRequest{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&models.CollegeEssay{}).Where("user_id = ? AND program_id = ?", uid(c), p.ID).UpdateColumn("program_id", nil).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&models.Scholarship{}).Where("user_id = ? AND program_id = ?", uid(c), p.ID).UpdateColumn("program_id", nil).Error; err != nil {
 			return err
 		}
 		return tx.Delete(p).Error
