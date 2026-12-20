@@ -251,7 +251,7 @@ var kindNames = map[string][2]string{
 	MockInterview: {"mock interview", "mock interviews"},
 	OfferPlan:     {"offer plan", "offer plans"},
 	PageRead:      {"program page read", "program page reads"},
-	EssayReview:   {"essay review", "essay reviews"},
+	EssayReview:   {"essay review or draft", "essay reviews and drafts"},
 }
 
 func plural(n int, one, many string) string {

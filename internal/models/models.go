@@ -43,5 +43,8 @@ func All() []any {
 		&CollegeProfile{},
 		&University{},
 		&CollegeProgram{},
+		&CollegeEssay{},
+		&Recommender{},
+		&LetterRequest{},
 	}
 }

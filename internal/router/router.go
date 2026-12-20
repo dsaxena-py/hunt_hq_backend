@@ -34,7 +34,9 @@ type Deps struct {
 	Ghost *ghost.Service
 	Offer *offer.Service
 	// College reads program pages for College hunt.
-	College        *colleges.Reader
+	College *colleges.Reader
+	// Essays reviews and drafts College hunt essays.
+	Essays         *colleges.Essays
 	SignupsEnabled bool
 	AdminEmails    []string
 	// Mail sends password reset emails; AppURL is the dashboard's address
@@ -103,7 +105,7 @@ func New(d Deps) *gin.Engine {
 
 	// College hunt: the student profile, the university directory and the
 	// shortlist (internal/colleges).
-	college := &handlers.CollegeHandler{DB: d.DB, Reader: d.College}
+	college := &handlers.CollegeHandler{DB: d.DB, Reader: d.College, Essays: d.Essays}
 	priv.PATCH("/account/mode", college.SetMode)
 	priv.GET("/college/profile", college.GetProfile)
 	priv.PUT("/college/profile", college.SaveProfile)
@@ -117,6 +119,20 @@ func New(d Deps) *gin.Engine {
 	priv.PUT("/college/programs/:id/checklist", college.SaveChecklist)
 	priv.PATCH("/college/programs/:id", college.UpdateProgram)
 	priv.DELETE("/college/programs/:id", college.DeleteProgram)
+	priv.GET("/college/essays", college.ListEssays)
+	priv.POST("/college/essays", college.AddEssay)
+	priv.GET("/college/essays/:id", college.GetEssay)
+	priv.PATCH("/college/essays/:id", college.UpdateEssay)
+	priv.DELETE("/college/essays/:id", college.DeleteEssay)
+	priv.POST("/college/essays/:id/review", quota(d.DB, plans.EssayReview), college.ReviewEssay)
+	priv.POST("/college/essays/:id/draft", quota(d.DB, plans.EssayReview), college.DraftEssay)
+	priv.GET("/college/letters", college.Letters)
+	priv.POST("/college/recommenders", college.AddRecommender)
+	priv.PATCH("/college/recommenders/:id", college.UpdateRecommender)
+	priv.DELETE("/college/recommenders/:id", college.DeleteRecommender)
+	priv.POST("/college/letters", college.AddLetter)
+	priv.PATCH("/college/letters/:id", college.UpdateLetter)
+	priv.DELETE("/college/letters/:id", college.DeleteLetter)
 
 	trial := &handlers.TrialHandler{DB: d.DB, Admins: d.AdminEmails}
 	priv.GET("/trial", trial.Get)

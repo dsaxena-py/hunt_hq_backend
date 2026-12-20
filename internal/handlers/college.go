@@ -21,6 +21,8 @@ type CollegeHandler struct {
 	DB *gorm.DB
 	// Reader reads program pages (nil: not available).
 	Reader *colleges.Reader
+	// Essays reviews and drafts essays (nil: not available).
+	Essays *colleges.Essays
 }
 
 func collegeError(c *gin.Context, err error) {
@@ -206,10 +208,17 @@ func (h *CollegeHandler) GetProgram(c *gin.Context) {
 		dbError(c, err)
 		return
 	}
+	essays, letters, err := h.programDocs(c, p.ID)
+	if err != nil {
+		dbError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"program":  p,
 		"checks":   colleges.TestChecks(p.Details.Data().Tests, prof.Tests),
 		"can_read": h.Reader != nil && h.Reader.Enabled(),
+		"essays":   essays,
+		"letters":  letters,
 	})
 }
 
@@ -374,7 +383,17 @@ func (h *CollegeHandler) DeleteProgram(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.DB.WithContext(c.Request.Context()).Delete(p).Error; err != nil {
+	// Its letters go with it; essays stay, no longer tied to it.
+	err := h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("user_id = ? AND program_id = ?", uid(c), p.ID).Delete(&models.LetterRequest{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&models.CollegeEssay{}).Where("user_id = ? AND program_id = ?", uid(c), p.ID).UpdateColumn("program_id", nil).Error; err != nil {
+			return err
+		}
+		return tx.Delete(p).Error
+	})
+	if err != nil {
 		dbError(c, err)
 		return
 	}

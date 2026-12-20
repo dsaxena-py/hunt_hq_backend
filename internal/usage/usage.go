@@ -22,6 +22,7 @@ const (
 	MockInterview = "mock_interview"
 	OfferPlan     = "offer_plan"
 	PageRead      = "page_read"
+	EssayReview   = "essay_review"
 )
 
 type callKey struct{}
