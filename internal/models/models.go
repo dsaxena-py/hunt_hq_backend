@@ -49,6 +49,7 @@ func All() []any {
 		&VisaChecklist{},
 		&Scholarship{},
 		&Course{},
+		&UniversityField{},
 		&CatalogRead{},
 	}
 }

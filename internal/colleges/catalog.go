@@ -138,7 +138,7 @@ func due(status string, at *time.Time, now time.Time) bool {
 
 // CoursesDue: the university's course list can be read now.
 func CoursesDue(u models.University, now time.Time) bool {
-	return due(u.CoursesStatus, u.CoursesAt, now)
+	return u.CoursesFrom == "" && due(u.CoursesStatus, u.CoursesAt, now)
 }
 
 // CourseDue: the course's page can be read now.
@@ -243,12 +243,26 @@ func site(host string) string {
 	n := 2
 	if len(labels) >= 3 && slices.Contains([]string{"ac", "co", "edu", "gov", "org", "com", "net", "res", "nic"}, labels[len(labels)-2]) {
 		n = 3
+		// Australian state domains: school.nsw.edu.au.
+		if len(labels) >= 4 && labels[len(labels)-1] == "au" && slices.Contains(auStates, labels[len(labels)-3]) {
+			n = 4
+		}
+	}
+	// US state domains: college.fl.edu, school.k12.ca.us.
+	last := labels[len(labels)-1]
+	if len(labels) >= 3 && (last == "edu" || last == "us") && slices.Contains(usStates, labels[len(labels)-2]) {
+		n = 3
 	}
 	if len(labels) < n {
 		return strings.Join(labels, ".")
 	}
 	return strings.Join(labels[len(labels)-n:], ".")
 }
+
+var (
+	auStates = []string{"act", "nsw", "nt", "qld", "sa", "tas", "vic", "wa"}
+	usStates = strings.Fields("al ak az ar ca co ct de dc fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx ut vt va wa wv wi wy pr")
+)
 
 func sameSite(a, b string) bool {
 	ua, err1 := url.Parse(a)

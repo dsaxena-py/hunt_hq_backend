@@ -83,6 +83,10 @@ type University struct {
 	CoursesError  string                      `gorm:"not null;default:''" json:"courses_error"`
 	CoursesAt     *time.Time                  `json:"courses_at"`
 	CoursesPages  datatypes.JSONSlice[string] `gorm:"type:jsonb;not null;default:'[]'" json:"courses_pages"`
+	// CoursesFrom names the official register the course list was imported
+	// from ("cricos"); such lists aren't read from the site.
+	CoursesFrom string                                 `gorm:"not null;default:''" json:"courses_from"`
+	Official    datatypes.JSONType[UniversityOfficial] `gorm:"type:jsonb;not null;default:'{}'" json:"official"`
 }
 
 // Program statuses, in order.

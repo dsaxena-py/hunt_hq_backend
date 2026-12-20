@@ -154,6 +154,11 @@ func nameFilter(tx *gorm.DB, q string, countries []string) (*gorm.DB, bool) {
 // fieldMatch is a SQL condition on courses matching any of the fields:
 // every word of a field must be in the course's name or subject.
 func fieldMatch(fields []string) (clause.Expr, bool) {
+	return fieldMatchOn("courses.search_key", fields)
+}
+
+// fieldMatchOn is fieldMatch against another search_key column.
+func fieldMatchOn(column string, fields []string) (clause.Expr, bool) {
 	var parts []string
 	var vars []any
 	for _, f := range fields {
@@ -162,7 +167,7 @@ func fieldMatch(fields []string) (clause.Expr, bool) {
 			if stopWords[w] {
 				continue
 			}
-			and = append(and, "courses.search_key LIKE ?")
+			and = append(and, column+" LIKE ?")
 			vars = append(vars, "%"+likeEscape.Replace(w)+"%")
 		}
 		if len(and) > 0 {
@@ -179,9 +184,11 @@ func fieldMatch(fields []string) (clause.Expr, bool) {
 type UniversityHit struct {
 	models.University
 	// Courses is how many courses are known; FieldCourses how many match
-	// the field filter.
+	// the field filter; FieldDegrees how many of its Scorecard fields of
+	// study (US) do.
 	Courses      int `json:"courses"`
 	FieldCourses int `json:"field_courses"`
+	FieldDegrees int `json:"field_degrees"`
 }
 
 // SearchCatalog searches universities like Search. With fields, the
@@ -194,7 +201,9 @@ func SearchCatalog(ctx context.Context, db *gorm.DB, q string, countries, fields
 		tx, ok := nameFilter(db.WithContext(ctx).Model(&models.University{}), q, countries)
 		if ok {
 			sub := db.Model(&models.Course{}).Select("1").Where("courses.university_id = universities.id").Where(match)
-			if err := tx.Where("EXISTS (?)", sub).Order("universities.name_key").Limit(limit).Find(&first).Error; err != nil {
+			fm, _ := fieldMatchOn("university_fields.search_key", fields)
+			subFields := db.Model(&models.UniversityField{}).Select("1").Where("university_fields.university_id = universities.id").Where(fm)
+			if err := tx.Where("EXISTS (?) OR EXISTS (?)", sub, subFields).Order("universities.name_key").Limit(limit).Find(&first).Error; err != nil {
 				return nil, fmt.Errorf("search universities by field: %w", err)
 			}
 		}
@@ -239,6 +248,24 @@ func SearchCatalog(ctx context.Context, db *gorm.DB, q string, countries, fields
 	for i := range hits {
 		hits[i].Courses, hits[i].FieldCourses = by[hits[i].ID][0], by[hits[i].ID][1]
 	}
+	if hasField {
+		fm, _ := fieldMatchOn("search_key", fields)
+		var degrees []struct {
+			UniversityID uint
+			N            int
+		}
+		if err := db.WithContext(ctx).Model(&models.UniversityField{}).Select("university_id, count(*) AS n").
+			Where("university_id IN ?", ids).Where(fm).Group("university_id").Scan(&degrees).Error; err != nil {
+			return nil, fmt.Errorf("count fields of study: %w", err)
+		}
+		for _, d := range degrees {
+			for i := range hits {
+				if hits[i].ID == d.UniversityID {
+					hits[i].FieldDegrees = d.N
+				}
+			}
+		}
+	}
 	return hits, nil
 }
 
@@ -250,6 +277,20 @@ func CourseFilter(tx *gorm.DB, q string, fields []string) *gorm.DB {
 		}
 	}
 	if m, ok := fieldMatch(fields); ok {
+		tx = tx.Where(m)
+	}
+	return tx
+}
+
+// FieldOfStudyFilter narrows a university's Scorecard fields of study by
+// words and fields, like CourseFilter.
+func FieldOfStudyFilter(tx *gorm.DB, q string, fields []string) *gorm.DB {
+	for _, w := range strings.Fields(fold(Key(q))) {
+		if !stopWords[w] {
+			tx = tx.Where("university_fields.search_key LIKE ?", "%"+likeEscape.Replace(w)+"%")
+		}
+	}
+	if m, ok := fieldMatchOn("university_fields.search_key", fields); ok {
 		tx = tx.Where(m)
 	}
 	return tx

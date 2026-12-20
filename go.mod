@@ -1,5 +1,5 @@
-// Heroku's Go buildpack builds these into bin/server and bin/import-lca.
-// +heroku install ./cmd/server ./cmd/import-lca
+// Heroku's Go buildpack builds these into bin/server, bin/import-lca and bin/import-catalog.
+// +heroku install ./cmd/server ./cmd/import-lca ./cmd/import-catalog
 
 module github.com/dsaxena-py/hunt_hq_backend
 

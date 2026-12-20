@@ -30,9 +30,12 @@ type Course struct {
 	Link string `gorm:"not null;default:''" json:"link"`
 	// ListedOn is the page that lists the course; Quote shows it there.
 	ListedOn string `gorm:"not null;default:''" json:"listed_on"`
-	// Source: "page" (read from the university's site).
+	// Source: "page" (read from the university's site) or "cricos" (the
+	// Australian Government's register of courses for overseas students).
 	Source    string `gorm:"not null;default:'page'" json:"source"`
 	SearchKey string `gorm:"not null;default:''" json:"-"`
+	// Official holds a government register's figures for the course.
+	Official datatypes.JSONType[CourseOfficial] `gorm:"type:jsonb;not null;default:'{}'" json:"official"`
 
 	// Details from the course's own page.
 	DetailStatus string                            `gorm:"not null;default:''" json:"detail_status"`
@@ -53,6 +56,45 @@ type CourseDetails struct {
 	LivingCost Quoted     `json:"living_cost"`
 }
 
+// CourseOfficial is what a government register says about a course, as
+// published (CRICOS: the Australian Government's register of courses for
+// overseas students). Money is whole units of Currency; 0 means not given.
+type CourseOfficial struct {
+	Source string `json:"source,omitempty"` // cricos
+	Code   string `json:"code,omitempty"`   // the register's course code
+	// LevelName is the register's own level ("Masters Degree (Coursework)").
+	LevelName     string `json:"level_name,omitempty"`
+	Field         string `json:"field,omitempty"` // field of education
+	DurationWeeks int    `json:"duration_weeks,omitempty"`
+	Language      string `json:"language,omitempty"`
+	Currency      string `json:"currency,omitempty"`
+	Tuition       int64  `json:"tuition,omitempty"`    // the whole course
+	OtherFees     int64  `json:"other_fees,omitempty"` // non-tuition fees
+	TotalCost     int64  `json:"total_cost,omitempty"` // estimated, the whole course
+	AsOf          string `json:"as_of,omitempty"`      // YYYY-MM-DD of the import
+}
+
+// UniversityOfficial is what government datasets say about a university.
+// Nil numbers weren't published. Scorecard figures are for undergraduates
+// unless named otherwise; money is US dollars a year.
+type UniversityOfficial struct {
+	Source string `json:"source,omitempty"` // scorecard, cricos
+	AsOf   string `json:"as_of,omitempty"`
+	// College Scorecard (US).
+	AdmissionRate     *float64 `json:"admission_rate,omitempty"`
+	SATAverage        *int     `json:"sat_average,omitempty"`
+	SATReadingMid     *int     `json:"sat_reading_mid,omitempty"`
+	SATMathMid        *int     `json:"sat_math_mid,omitempty"`
+	ACTMid            *int     `json:"act_mid,omitempty"`
+	Undergraduates    *int     `json:"undergraduates,omitempty"`
+	Graduates         *int     `json:"graduates,omitempty"`
+	TuitionInState    *int     `json:"tuition_in_state,omitempty"`
+	TuitionOutOfState *int     `json:"tuition_out_of_state,omitempty"`
+	CostOfAttendance  *int     `json:"cost_of_attendance,omitempty"`
+	// CRICOS (Australia): how many overseas students it may enrol at once.
+	InternationalCapacity *int `json:"international_capacity,omitempty"`
+}
+
 // CatalogRead records that a student started a catalog read (a university's
 // course list or a course's page), for the daily cap on new reads.
 type CatalogRead struct {
@@ -61,4 +103,23 @@ type CatalogRead struct {
 	UserID    uint      `gorm:"not null;index"`
 	Kind      string    `gorm:"not null"` // courses, course
 	TargetID  uint      `gorm:"not null"`
+}
+
+// UniversityField is a field of study a US university awards degrees in,
+// from College Scorecard (US Department of Education). It isn't a program
+// name: the university's own name for the degree can differ.
+type UniversityField struct {
+	ID           uint   `gorm:"primaryKey" json:"id"`
+	UniversityID uint   `gorm:"not null;uniqueIndex:idx_university_field,priority:1" json:"university_id"`
+	CIP          string `gorm:"not null;uniqueIndex:idx_university_field,priority:2" json:"cip"`
+	// Level: bachelor, master or phd.
+	Level string `gorm:"not null;uniqueIndex:idx_university_field,priority:3" json:"level"`
+	Title string `gorm:"not null" json:"title"` // "Computer Science"
+	// Awards: degrees awarded in the latest year Scorecard reports.
+	Awards *int `json:"awards"`
+	// Medians for graduates: earnings a year after completing, and federal
+	// loan debt. Nil when Scorecard withholds them (small groups).
+	EarningsMedian *int   `json:"earnings_median"`
+	DebtMedian     *int   `json:"debt_median"`
+	SearchKey      string `gorm:"not null;default:''" json:"-"`
 }

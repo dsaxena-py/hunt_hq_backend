@@ -108,6 +108,9 @@ type courseRow struct {
 	Subject   string `json:"subject"`
 	Link      string `json:"link"`
 	ProgramID *uint  `json:"program_id"`
+	Source    string `json:"source"`
+	// Official is the register's figures (CRICOS), when it has them.
+	Official *models.CourseOfficial `json:"official,omitempty"`
 }
 
 // GetUniversity is a university and its courses. Opening it starts reading
@@ -157,13 +160,34 @@ func (h *CollegeHandler) writeUniversity(c *gin.Context, u *models.University, n
 	}
 	rows := make([]courseRow, len(cs))
 	for i, co := range cs {
-		rows[i] = courseRow{ID: co.ID, Name: co.Name, Level: co.Level, Subject: co.Subject, Link: co.Link}
+		rows[i] = courseRow{ID: co.ID, Name: co.Name, Level: co.Level, Subject: co.Subject, Link: co.Link, Source: co.Source}
+		if o := co.Official.Data(); o.Source != "" {
+			rows[i].Official = &o
+		}
 		if p, ok := listed[co.ID]; ok {
 			rows[i].ProgramID = &p
 		}
 	}
+	// Fields of study it awards degrees in (College Scorecard, US).
+	var degreesTotal int64
+	if err := h.DB.WithContext(ctx).Model(&models.UniversityField{}).Where("university_id = ?", u.ID).Count(&degreesTotal).Error; err != nil {
+		dbError(c, err)
+		return
+	}
+	degrees := []models.UniversityField{}
+	if degreesTotal > 0 {
+		ft := colleges.FieldOfStudyFilter(h.DB.WithContext(ctx).Model(&models.UniversityField{}).Where("university_id = ?", u.ID), c.Query("q"), listParam(c, "field", 5))
+		if lv := c.Query("level"); lv != "" {
+			ft = ft.Where("level = ?", lv)
+		}
+		if err := ft.Order("level, awards DESC NULLS LAST, title").Limit(courseLimit).Find(&degrees).Error; err != nil {
+			dbError(c, err)
+			return
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"university": u, "courses": rows, "total": total, "note": note,
+		"degrees": degrees, "degrees_total": degreesTotal,
 		"can_read": h.Catalog.Enabled() && u.Website != "" && colleges.CoursesDue(*u, time.Now()),
 	})
 }
@@ -228,7 +252,8 @@ func (h *CollegeHandler) writeCourse(c *gin.Context, co *models.Course, u *model
 	d := co.Details.Data()
 	fixDetails(&d)
 	c.JSON(http.StatusOK, gin.H{
-		"course": co, "details": d, "university": gin.H{"id": u.ID, "name": u.Name, "country": u.Country, "website": u.Website},
+		"course": co, "details": d,
+		"university": gin.H{"id": u.ID, "name": u.Name, "country": u.Country, "website": u.Website, "official": u.Official.Data()},
 		"program_id": pid, "note": note,
 		"can_read": h.Catalog.Enabled() && colleges.CourseDue(*co, time.Now()),
 	})
