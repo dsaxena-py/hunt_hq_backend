@@ -130,6 +130,7 @@ func (s *Service) DeleteExpiredResets(ctx context.Context) error {
 func userTables() []any {
 	return []any{
 		&models.Alert{},
+		&models.Avatar{},
 		&models.QuotaUse{},
 		&models.Payment{},
 		&models.PromoRedemption{},

@@ -39,5 +39,6 @@ func All() []any {
 		&BoardOpening{},
 		&BoardCheck{},
 		&Offer{},
+		&Avatar{},
 	}
 }

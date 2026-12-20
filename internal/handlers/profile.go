@@ -51,6 +51,9 @@ type profileResponse struct {
 	IsAdmin bool `json:"is_admin"`
 	// Region: the user's market (US, India, or not open yet).
 	Region region.Info `json:"region"`
+	// AvatarAt: when the profile picture last changed (Unix milliseconds),
+	// 0 without one. The frontend uses it to refresh the cached image.
+	AvatarAt int64 `json:"avatar_at"`
 }
 
 func (h *ProfileHandler) Get(c *gin.Context) {
@@ -81,6 +84,10 @@ func (h *ProfileHandler) Get(c *gin.Context) {
 		return
 	}
 	resp.Completion = apply.ProfileCompletion(profile, resp.Resume != nil)
+	if resp.AvatarAt, err = avatarAt(db, user.ID); err != nil {
+		dbError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, resp)
 }
 
