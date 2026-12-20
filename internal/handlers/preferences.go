@@ -9,6 +9,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/digest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/followup"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/reminders"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -20,18 +21,20 @@ type PreferencesHandler struct {
 }
 
 type preferences struct {
-	DigestEmail  bool                   `json:"digest_email"`
-	CheckinEmail bool                   `json:"checkin_email"`
-	HideStaffing bool                   `json:"hide_staffing"`
-	Hidden       []models.HiddenCompany `json:"hidden_companies"`
+	DigestEmail  bool `json:"digest_email"`
+	CheckinEmail bool `json:"checkin_email"`
+	// DeadlineEmail: College hunt's deadline reminders.
+	DeadlineEmail bool                   `json:"deadline_email"`
+	HideStaffing  bool                   `json:"hide_staffing"`
+	Hidden        []models.HiddenCompany `json:"hidden_companies"`
 }
 
 func (h *PreferencesHandler) load(ctx context.Context, userID uint) (*preferences, error) {
 	var u models.User
-	if err := h.DB.WithContext(ctx).Select("digest_email", "checkin_email", "hide_staffing").First(&u, userID).Error; err != nil {
+	if err := h.DB.WithContext(ctx).Select("digest_email", "checkin_email", "deadline_email", "hide_staffing").First(&u, userID).Error; err != nil {
 		return nil, err
 	}
-	p := &preferences{DigestEmail: u.DigestEmail, CheckinEmail: u.CheckinEmail, HideStaffing: u.HideStaffing, Hidden: []models.HiddenCompany{}}
+	p := &preferences{DigestEmail: u.DigestEmail, CheckinEmail: u.CheckinEmail, DeadlineEmail: u.DeadlineEmail, HideStaffing: u.HideStaffing, Hidden: []models.HiddenCompany{}}
 	err := h.DB.WithContext(ctx).Where("user_id = ?", userID).Order("lower(name)").Find(&p.Hidden).Error
 	return p, err
 }
@@ -46,12 +49,13 @@ func (h *PreferencesHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, p)
 }
 
-// Update: PATCH /preferences {digest_email?, checkin_email?, hide_staffing?}
+// Update: PATCH /preferences {digest_email?, checkin_email?, deadline_email?, hide_staffing?}
 func (h *PreferencesHandler) Update(c *gin.Context) {
 	var req struct {
-		DigestEmail  *bool `json:"digest_email"`
-		CheckinEmail *bool `json:"checkin_email"`
-		HideStaffing *bool `json:"hide_staffing"`
+		DigestEmail   *bool `json:"digest_email"`
+		CheckinEmail  *bool `json:"checkin_email"`
+		DeadlineEmail *bool `json:"deadline_email"`
+		HideStaffing  *bool `json:"hide_staffing"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		badRequest(c, "invalid request")
@@ -63,6 +67,9 @@ func (h *PreferencesHandler) Update(c *gin.Context) {
 	}
 	if req.CheckinEmail != nil {
 		set["checkin_email"] = *req.CheckinEmail
+	}
+	if req.DeadlineEmail != nil {
+		set["deadline_email"] = *req.DeadlineEmail
 	}
 	if req.HideStaffing != nil {
 		set["hide_staffing"] = *req.HideStaffing
@@ -140,7 +147,8 @@ func (h *PreferencesHandler) Unhide(c *gin.Context) {
 
 // Unsubscribe turns off an email for the token's user, without a session:
 // POST /email/unsubscribe?t=TOKEN[&list=checkin] (or {"token", "list"}).
-// The list is the daily email unless it says "checkin" (the reply check).
+// The list is the daily email unless it says "checkin" (the reply check)
+// or "deadlines" (College hunt's deadline reminders).
 // Mail apps' one-click unsubscribe posts here too, through the dashboard.
 func Unsubscribe(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -159,9 +167,12 @@ func Unsubscribe(db *gorm.DB) gin.HandlerFunc {
 		token = strings.TrimSpace(token)
 		var ok bool
 		var err error
-		if list == "checkin" {
+		switch list {
+		case "checkin":
 			ok, err = followup.Unsubscribe(c.Request.Context(), db, token)
-		} else {
+		case "deadlines":
+			ok, err = reminders.Unsubscribe(c.Request.Context(), db, token)
+		default:
 			ok, err = digest.Unsubscribe(c.Request.Context(), db, token)
 		}
 		if err != nil {

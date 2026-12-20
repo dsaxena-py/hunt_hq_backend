@@ -54,6 +54,9 @@ type User struct {
 	// when the last one went out.
 	CheckinEmail  bool       `gorm:"not null;default:true" json:"-"`
 	LastCheckinAt *time.Time `json:"-"`
+	// DeadlineEmail: College hunt's deadline reminders
+	// (internal/reminders); on for new accounts.
+	DeadlineEmail bool `gorm:"not null;default:true" json:"-"`
 	// EmailToken signs the unsubscribe link in emails ("" until the first
 	// email that needs one).
 	EmailToken string `gorm:"index;not null;default:''" json:"-"`

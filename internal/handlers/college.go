@@ -19,6 +19,8 @@ import (
 // directory and the shortlist of programs.
 type CollegeHandler struct {
 	DB *gorm.DB
+	// Reader reads program pages (nil: not available).
+	Reader *colleges.Reader
 }
 
 func collegeError(c *gin.Context, err error) {
@@ -180,7 +182,162 @@ func (h *CollegeHandler) program(c *gin.Context) (*models.CollegeProgram, bool) 
 		dbError(c, err)
 		return nil, false
 	}
+	if h.Reader != nil {
+		if err := h.Reader.Fresh(c.Request.Context(), &p); err != nil {
+			dbError(c, err)
+			return nil, false
+		}
+	}
 	return &p, true
+}
+
+// programColumns are the ones the student edits; saving only these never
+// overwrites a page read finishing at the same time.
+var programColumns = []string{"program", "level", "link", "deadline", "status", "status_at", "notes", "updated_at"}
+
+// GetProgram is one program with its test checks. GET /college/programs/:id
+func (h *CollegeHandler) GetProgram(c *gin.Context) {
+	p, ok := h.program(c)
+	if !ok {
+		return
+	}
+	prof, err := loadCollegeProfile(h.DB.WithContext(c.Request.Context()), uid(c))
+	if err != nil {
+		dbError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"program":  p,
+		"checks":   colleges.TestChecks(p.Details.Data().Tests, prof.Tests),
+		"can_read": h.Reader != nil && h.Reader.Enabled(),
+	})
+}
+
+// ReadPage starts reading the program's page. POST /college/programs/:id/read
+func (h *CollegeHandler) ReadPage(c *gin.Context) {
+	p, ok := h.program(c)
+	if !ok {
+		return
+	}
+	if h.Reader == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Reading program pages isn't set up yet."})
+		return
+	}
+	if err := h.Reader.Start(c.Request.Context(), uid(c), p); err != nil {
+		if errors.Is(err, colleges.ErrNoAI) {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Reading program pages isn't set up yet."})
+			return
+		}
+		collegeError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"program": p})
+}
+
+// ConfirmDetails applies what the student kept from the page and builds
+// the checklist. POST /college/programs/:id/confirm {program?, level?, deadline?}
+func (h *CollegeHandler) ConfirmDetails(c *gin.Context) {
+	p, ok := h.program(c)
+	if !ok {
+		return
+	}
+	if p.ReadStatus != models.ReadReady {
+		badRequest(c, "Read the program page first.")
+		return
+	}
+	var in struct {
+		Program  *string `json:"program"`
+		Level    *string `json:"level"`
+		Deadline *string `json:"deadline"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		badRequest(c, "invalid body")
+		return
+	}
+	if _, err := (colleges.ProgramInput{Program: in.Program, Level: in.Level, Deadline: in.Deadline}).Apply(p); err != nil {
+		collegeError(c, err)
+		return
+	}
+	now := time.Now()
+	p.ConfirmedAt = &now
+	p.Checklist = colleges.Checklist(p.Details.Data(), p.Checklist)
+	err := h.DB.WithContext(c.Request.Context()).Model(p).
+		Select("program", "level", "deadline", "confirmed_at", "checklist", "updated_at").Updates(p).Error
+	if err != nil {
+		dbError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"program": p})
+}
+
+// SaveChecklist replaces the checklist (ticks, the student's own items).
+// PUT /college/programs/:id/checklist {"items": [...]}
+func (h *CollegeHandler) SaveChecklist(c *gin.Context) {
+	p, ok := h.program(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Items []models.ChecklistItem `json:"items"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		badRequest(c, "invalid body")
+		return
+	}
+	items, err := colleges.CleanChecklist(in.Items, p.Checklist)
+	if err != nil {
+		collegeError(c, err)
+		return
+	}
+	p.Checklist = items
+	if err := h.DB.WithContext(c.Request.Context()).Model(p).Select("checklist", "updated_at").Updates(p).Error; err != nil {
+		dbError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"program": p})
+}
+
+// AddFromLink adds a program from its page's address, finding the
+// university by the site's domain. POST /college/programs/from-link {"link"}
+func (h *CollegeHandler) AddFromLink(c *gin.Context) {
+	var in struct {
+		Link string `json:"link"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		badRequest(c, "invalid body")
+		return
+	}
+	link, err := colleges.Link(in.Link)
+	if err != nil || link == "" {
+		badRequest(c, "Paste the program's web address, like https://university.edu/program.")
+		return
+	}
+	db := h.DB.WithContext(c.Request.Context())
+	u, err := colleges.ByLink(c.Request.Context(), db, link)
+	if err != nil {
+		dbError(c, err)
+		return
+	}
+	if u == nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"error": "We couldn't tell which university that page belongs to. Find the university in the list, or add it yourself, and paste the link there.",
+			"code":  "unknown_university",
+		})
+		return
+	}
+	prof, err := loadCollegeProfile(db, uid(c))
+	if err != nil {
+		dbError(c, err)
+		return
+	}
+	now := time.Now()
+	p := models.CollegeProgram{UserID: uid(c), UniversityID: &u.ID, University: u.Name, Country: u.Country, Website: u.Website,
+		Link: link, Level: prof.TargetLevel, Status: models.ProgramResearching, StatusAt: &now}
+	if err := db.Create(&p).Error; err != nil {
+		dbError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"program": p})
 }
 
 // UpdateProgram changes a shortlisted program. PATCH /college/programs/:id
@@ -203,7 +360,8 @@ func (h *CollegeHandler) UpdateProgram(c *gin.Context) {
 		now := time.Now()
 		p.StatusAt = &now
 	}
-	if err := h.DB.WithContext(c.Request.Context()).Save(p).Error; err != nil {
+	p.UpdatedAt = time.Now()
+	if err := h.DB.WithContext(c.Request.Context()).Model(p).Select(programColumns).Updates(p).Error; err != nil {
 		dbError(c, err)
 		return
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/billing"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/colleges"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/handlers"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/interview"
@@ -30,8 +31,10 @@ type Deps struct {
 	Interview *interview.Service
 	Mock      *interview.MockService
 	// Ghost judges whether jobs still look open; Offer writes negotiation plans.
-	Ghost          *ghost.Service
-	Offer          *offer.Service
+	Ghost *ghost.Service
+	Offer *offer.Service
+	// College reads program pages for College hunt.
+	College        *colleges.Reader
 	SignupsEnabled bool
 	AdminEmails    []string
 	// Mail sends password reset emails; AppURL is the dashboard's address
@@ -100,13 +103,18 @@ func New(d Deps) *gin.Engine {
 
 	// College hunt: the student profile, the university directory and the
 	// shortlist (internal/colleges).
-	college := &handlers.CollegeHandler{DB: d.DB}
+	college := &handlers.CollegeHandler{DB: d.DB, Reader: d.College}
 	priv.PATCH("/account/mode", college.SetMode)
 	priv.GET("/college/profile", college.GetProfile)
 	priv.PUT("/college/profile", college.SaveProfile)
 	priv.GET("/universities", college.Universities)
 	priv.GET("/college/programs", college.Programs)
 	priv.POST("/college/programs", underCollegeLimit(d.DB), college.AddProgram)
+	priv.POST("/college/programs/from-link", underCollegeLimit(d.DB), college.AddFromLink)
+	priv.GET("/college/programs/:id", college.GetProgram)
+	priv.POST("/college/programs/:id/read", quota(d.DB, plans.PageRead), college.ReadPage)
+	priv.POST("/college/programs/:id/confirm", college.ConfirmDetails)
+	priv.PUT("/college/programs/:id/checklist", college.SaveChecklist)
 	priv.PATCH("/college/programs/:id", college.UpdateProgram)
 	priv.DELETE("/college/programs/:id", college.DeleteProgram)
 

@@ -112,4 +112,83 @@ type CollegeProgram struct {
 	Status   string     `gorm:"not null;default:'researching'" json:"status"`
 	StatusAt *time.Time `json:"status_at"`
 	Notes    string     `gorm:"type:text;not null;default:''" json:"notes"`
+
+	// Reading the program page (internal/colleges/read.go): ReadStatus is
+	// "", reading, ready or failed; Details is what the page states, for
+	// the student to confirm; ReadLink is the link that was read.
+	ReadStatus string                             `gorm:"not null;default:''" json:"read_status"`
+	ReadError  string                             `gorm:"not null;default:''" json:"read_error"`
+	ReadAt     *time.Time                         `json:"read_at"`
+	ReadLink   string                             `gorm:"not null;default:''" json:"read_link"`
+	Details    datatypes.JSONType[ProgramDetails] `gorm:"type:jsonb;not null;default:'{}'" json:"details"`
+	// ConfirmedAt: when the student confirmed the details (and the
+	// checklist was built from them).
+	ConfirmedAt *time.Time `json:"confirmed_at"`
+	// Checklist is what the application needs, built by code from the
+	// confirmed details plus the student's own items.
+	Checklist datatypes.JSONSlice[ChecklistItem] `gorm:"type:jsonb;not null;default:'[]'" json:"checklist"`
+	// RemindedFor is the last deadline reminder sent ("2027-01-15:7").
+	RemindedFor string `gorm:"not null;default:''" json:"-"`
+}
+
+// Program page read statuses.
+const (
+	ReadReading = "reading"
+	ReadReady   = "ready"
+	ReadFailed  = "failed"
+)
+
+// Quoted is a value the program page states, with the page's own words.
+type Quoted struct {
+	Value string `json:"value"`
+	Quote string `json:"quote"`
+}
+
+// PageDeadline is a deadline the page gives. Date is YYYY-MM-DD only when
+// the page states the day, month and year; Text is as written.
+type PageDeadline struct {
+	Label string `json:"label"`
+	Date  string `json:"date"`
+	Text  string `json:"text"`
+	Quote string `json:"quote"`
+}
+
+// PageTest is a required test: Test is one of colleges.Tests or "Other".
+type PageTest struct {
+	Test     string `json:"test"`
+	Name     string `json:"name"`
+	MinScore string `json:"min_score"`
+	Quote    string `json:"quote"`
+}
+
+// PageDocument is a document the application asks for.
+type PageDocument struct {
+	Kind  string `json:"kind"` // transcripts, sop, lors, resume, portfolio, writing_sample, essays, other
+	Label string `json:"label"`
+	Count int    `json:"count"` // e.g. 2 letters; 0 when not stated
+	Quote string `json:"quote"`
+}
+
+// ProgramDetails is what Claude found on a program page. Every fact
+// carries a quote that was checked against the page text.
+type ProgramDetails struct {
+	Program        Quoted         `json:"program"`
+	Level          string         `json:"level"`
+	Duration       Quoted         `json:"duration"`
+	Language       Quoted         `json:"language"`
+	Tuition        Quoted         `json:"tuition"`
+	ApplicationFee Quoted         `json:"application_fee"`
+	MinGrade       Quoted         `json:"min_grade"`
+	Deadlines      []PageDeadline `json:"deadlines"`
+	Tests          []PageTest     `json:"tests"`
+	Documents      []PageDocument `json:"documents"`
+}
+
+// ChecklistItem is one step of an application. Source: "standard",
+// "page" (from the confirmed details) or "you" (added by the student).
+type ChecklistItem struct {
+	Key    string `json:"key"`
+	Label  string `json:"label"`
+	Done   bool   `json:"done"`
+	Source string `json:"source"`
 }

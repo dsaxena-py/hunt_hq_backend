@@ -11,6 +11,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -136,4 +137,45 @@ func Search(ctx context.Context, db *gorm.DB, q, country string, limit int) ([]m
 		return nil, fmt.Errorf("search universities: %w", err)
 	}
 	return out, nil
+}
+
+// ByLink finds the directory's university whose website a page belongs
+// to: the page's host or a parent domain of it (cs.stanford.edu belongs to
+// stanford.edu). The longest matching domain wins.
+// websiteHost pulls the host (without www.) out of a university's website.
+// It is passed as a parameter: a literal ? would be read as a placeholder.
+const websiteHost = `^https?://(www\.)?([^/:]+).*$`
+
+func ByLink(ctx context.Context, db *gorm.DB, link string) (*models.University, error) {
+	u, err := url.Parse(link)
+	if err != nil {
+		return nil, nil
+	}
+	host := strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), "www.")
+	labels := strings.Split(host, ".")
+	var hosts []string
+	for i := 0; i+2 <= len(labels); i++ {
+		hosts = append(hosts, strings.Join(labels[i:], "."))
+	}
+	if len(hosts) == 0 {
+		return nil, nil
+	}
+	var found []struct {
+		models.University
+		Host string
+	}
+	err = db.WithContext(ctx).Model(&models.University{}).
+		Select("universities.*, regexp_replace(lower(website), ?, '\\2') AS host", websiteHost).
+		Where("regexp_replace(lower(website), ?, '\\2') IN ?", websiteHost, hosts).
+		Scan(&found).Error
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	best := found[0]
+	for _, f := range found[1:] {
+		if len(f.Host) > len(best.Host) || (len(f.Host) == len(best.Host) && f.ID < best.ID) {
+			best = f
+		}
+	}
+	return &best.University, nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/india"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/match"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/offer"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/reminders"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/sources"
 	"log"
 	"net/http"
@@ -150,6 +151,7 @@ func main() {
 	interviews := &interview.Service{DB: db}
 	mocks := &interview.MockService{DB: db}
 	offers := &offer.Service{DB: db}
+	pages := &colleges.Reader{DB: db, Fetch: colleges.NewFetcher()}
 	if cfg.AnthropicAPIKey != "" {
 		costs := &usage.Recorder{DB: db}
 		writer := apply.NewClaudeWriter(cfg.AnthropicAPIKey, cfg.ClaudeModel)
@@ -164,6 +166,7 @@ func main() {
 		interviews.AI = interview.ClaudeAI{Client: interviewAI}
 		mocks.AI = interview.ClaudeAI{Client: interviewAI}
 		offers.AI = offer.ClaudeAI{Client: interviewAI}
+		pages.AI = colleges.ClaudeAI{Client: interviewAI}
 	} else {
 		log.Println("note: ANTHROPIC_API_KEY is not set; applications get profile answers only (no cover letters), and resumes aren't read or tailored")
 	}
@@ -279,12 +282,14 @@ func main() {
 		go digests.Loop(rootCtx, cfg.DigestInterval)
 		checkins := &followup.Service{DB: db, Mail: mailer, AppURL: cfg.AppURL}
 		go checkins.Loop(rootCtx, cfg.DigestInterval)
+		deadlines := &reminders.Service{DB: db, Mail: mailer, AppURL: cfg.AppURL}
+		go deadlines.Loop(rootCtx, cfg.DigestInterval)
 	}
 
 	srv := &http.Server{
 		Addr: ":" + cfg.Port,
 		Handler: router.New(router.Deps{
-			DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews, Mock: mocks, Ghost: ghosts, Offer: offers,
+			DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews, Mock: mocks, Ghost: ghosts, Offer: offers, College: pages,
 			SignupsEnabled: cfg.SignupsEnabled, AdminEmails: cfg.AdminEmails, Loc: loc,
 			Mail: mailer, AppURL: cfg.AppURL, Billing: payments,
 		}),
