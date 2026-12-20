@@ -23,6 +23,9 @@ const (
 	OfferPlan     = "offer_plan"
 	PageRead      = "page_read"
 	EssayReview   = "essay_review"
+	// CourseList and CourseRead read the shared course catalog.
+	CourseList = "course_list"
+	CourseRead = "course_read"
 )
 
 type callKey struct{}

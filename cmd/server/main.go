@@ -183,6 +183,7 @@ func main() {
 	offers := &offer.Service{DB: db}
 	pages := &colleges.Reader{DB: db, Fetch: colleges.NewFetcher()}
 	essays := &colleges.Essays{DB: db}
+	catalog := &colleges.Catalog{DB: db, Fetch: pages.Fetch}
 	if cfg.AnthropicAPIKey != "" {
 		costs := &usage.Recorder{DB: db}
 		writer := apply.NewClaudeWriter(cfg.AnthropicAPIKey, cfg.ClaudeModel)
@@ -199,6 +200,7 @@ func main() {
 		offers.AI = offer.ClaudeAI{Client: interviewAI}
 		pages.AI = colleges.ClaudeAI{Client: interviewAI}
 		essays.AI = colleges.ClaudeEssays{Client: interviewAI}
+		catalog.AI = colleges.ClaudeCatalog{Client: interviewAI}
 	} else {
 		log.Println("note: ANTHROPIC_API_KEY is not set; applications get profile answers only (no cover letters), and resumes aren't read or tailored")
 	}
@@ -319,7 +321,7 @@ func main() {
 	}
 
 	var h http.Handler = router.New(router.Deps{
-		DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews, Mock: mocks, Ghost: ghosts, Offer: offers, College: pages, Essays: essays,
+		DB: db, Ingest: svc, Auth: authSvc, Apply: prep, Resume: resumes, Watch: watcher, Interview: interviews, Mock: mocks, Ghost: ghosts, Offer: offers, College: pages, Essays: essays, Catalog: catalog,
 		SignupsEnabled: cfg.SignupsEnabled, AdminEmails: cfg.AdminEmails, Loc: loc,
 		Mail: mailer, AppURL: cfg.AppURL, Billing: payments,
 	})

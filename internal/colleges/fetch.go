@@ -38,7 +38,18 @@ type Page struct {
 	URL   string // after redirects
 	Title string
 	Text  string
+	// Links are the page's http(s) links with their text, absolute.
+	Links []PageLink
 }
+
+// PageLink is a link on a page.
+type PageLink struct {
+	Text string
+	URL  string
+}
+
+// maxLinks is how many links of a page are kept.
+const maxLinks = 600
 
 // Fetcher reads public web pages. It refuses addresses on private,
 // loopback, link-local and other internal networks, checked on the
@@ -192,7 +203,9 @@ func (f *Fetcher) Fetch(ctx context.Context, raw string) (*Page, error) {
 	if ct == "text/plain" {
 		page.Text = clip(collapse(decode(body, params["charset"], ct)), MaxPageText)
 	} else {
-		page.Title, page.Text = HTMLText(decode(body, params["charset"], ct))
+		doc := decode(body, params["charset"], ct)
+		page.Title, page.Text = HTMLText(doc)
+		page.Links = HTMLLinks(doc, resp.Request.URL)
 	}
 	if strings.TrimSpace(page.Text) == "" {
 		return nil, PageError{"That page has no text we can read. It may need JavaScript; try the program's main page instead."}
@@ -295,4 +308,70 @@ func clip(s string, n int) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// HTMLLinks returns a page's links (http and https only), resolved against
+// base, with their visible text. Links without text, repeats and in-page
+// anchors are left out.
+func HTMLLinks(doc string, base *url.URL) []PageLink {
+	z := html.NewTokenizer(strings.NewReader(doc))
+	var out []PageLink
+	seen := map[string]bool{}
+	var href string
+	var text strings.Builder
+	in, skip := false, 0
+	for len(out) < maxLinks {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			break
+		}
+		switch tt {
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, hasAttr := z.TagName()
+			tag := string(name)
+			if skipped[tag] && tt == html.StartTagToken {
+				skip++
+			}
+			if tag != "a" || tt != html.StartTagToken {
+				continue
+			}
+			in, href = true, ""
+			text.Reset()
+			for hasAttr {
+				var k, v []byte
+				k, v, hasAttr = z.TagAttr()
+				if string(k) == "href" {
+					href = strings.TrimSpace(string(v))
+				}
+			}
+		case html.EndTagToken:
+			name, _ := z.TagName()
+			tag := string(name)
+			if skipped[tag] && skip > 0 {
+				skip--
+			}
+			if tag != "a" || !in {
+				continue
+			}
+			in = false
+			t := strings.Join(strings.Fields(text.String()), " ")
+			u, err := base.Parse(href)
+			if t == "" || href == "" || err != nil || (u.Scheme != "http" && u.Scheme != "https") || len([]rune(t)) > 200 {
+				continue
+			}
+			u.Fragment = ""
+			key := u.String()
+			if key == base.String() || seen[key+"\x00"+t] {
+				continue
+			}
+			seen[key+"\x00"+t] = true
+			out = append(out, PageLink{Text: t, URL: key})
+		case html.TextToken:
+			if in && skip == 0 {
+				text.Write(z.Text())
+				text.WriteByte(' ')
+			}
+		}
+	}
+	return out
 }

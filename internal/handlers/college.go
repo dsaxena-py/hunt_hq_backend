@@ -23,6 +23,8 @@ type CollegeHandler struct {
 	Reader *colleges.Reader
 	// Essays reviews and drafts essays (nil: not available).
 	Essays *colleges.Essays
+	// Catalog reads universities' course lists (nil: not available).
+	Catalog *colleges.Catalog
 }
 
 func collegeError(c *gin.Context, err error) {
@@ -91,21 +93,6 @@ func (h *CollegeHandler) SaveProfile(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"profile": in, "ready": in.Ready()})
-}
-
-// Universities searches the directory. GET /universities?q=&country=
-func (h *CollegeHandler) Universities(c *gin.Context) {
-	country := strings.ToUpper(c.Query("country"))
-	if country != "" && !colleges.IsCountry(country) {
-		badRequest(c, "unknown country")
-		return
-	}
-	us, err := colleges.Search(c.Request.Context(), h.DB, c.Query("q"), country, 20)
-	if err != nil {
-		dbError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"universities": us})
 }
 
 // Programs lists the shortlist, soonest deadline first. GET /college/programs

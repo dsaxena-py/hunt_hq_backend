@@ -111,35 +111,148 @@ var stopWords = map[string]bool{"of": true, "the": true, "and": true, "for": tru
 // IsCountry reports whether College hunt covers a country code.
 func IsCountry(c string) bool { return slices.Contains(models.CollegeCountries, c) }
 
-// Search finds universities by name (any part), optionally in one country.
-// Names that start with the query come first.
-func Search(ctx context.Context, db *gorm.DB, q, country string, limit int) ([]models.University, error) {
-	q = Key(q)
+// Search finds universities by name (any part), in any of the given
+// countries (all six when none). Names that start with the query come first.
+func Search(ctx context.Context, db *gorm.DB, q string, countries []string, limit int) ([]models.University, error) {
 	out := []models.University{}
-	tx := db.WithContext(ctx).Model(&models.University{})
-	if country != "" {
-		tx = tx.Where("country = ?", country)
+	tx, ok := nameFilter(db.WithContext(ctx).Model(&models.University{}), q, countries)
+	if !ok {
+		return out, nil
 	}
-	if q != "" {
-		esc := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
-		words := 0
-		for _, w := range strings.Fields(fold(q)) {
-			if stopWords[w] {
-				continue
-			}
-			tx = tx.Where("search_key LIKE ?", "%"+esc.Replace(w)+"%")
-			words++
-		}
-		if words == 0 {
-			return out, nil
-		}
-		tx = tx.Order(clause.Expr{SQL: "CASE WHEN search_key LIKE ? THEN 0 ELSE 1 END", Vars: []any{esc.Replace(fold(q)) + "%"}})
-	}
-	err := tx.Order("name_key").Limit(limit).Find(&out).Error
-	if err != nil {
+	if err := tx.Order("name_key").Limit(limit).Find(&out).Error; err != nil {
 		return nil, fmt.Errorf("search universities: %w", err)
 	}
 	return out, nil
+}
+
+var likeEscape = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+
+// nameFilter narrows universities (or a join on them) by name and country.
+// ok is false when the query has only stop words.
+func nameFilter(tx *gorm.DB, q string, countries []string) (*gorm.DB, bool) {
+	q = Key(q)
+	if len(countries) > 0 {
+		tx = tx.Where("universities.country IN ?", countries)
+	}
+	if q == "" {
+		return tx, true
+	}
+	words := 0
+	for _, w := range strings.Fields(fold(q)) {
+		if stopWords[w] {
+			continue
+		}
+		tx = tx.Where("universities.search_key LIKE ?", "%"+likeEscape.Replace(w)+"%")
+		words++
+	}
+	if words == 0 {
+		return tx, false
+	}
+	return tx.Order(clause.Expr{SQL: "CASE WHEN universities.search_key LIKE ? THEN 0 ELSE 1 END", Vars: []any{likeEscape.Replace(fold(q)) + "%"}}), true
+}
+
+// fieldMatch is a SQL condition on courses matching any of the fields:
+// every word of a field must be in the course's name or subject.
+func fieldMatch(fields []string) (clause.Expr, bool) {
+	var parts []string
+	var vars []any
+	for _, f := range fields {
+		var and []string
+		for _, w := range strings.Fields(fold(f)) {
+			if stopWords[w] {
+				continue
+			}
+			and = append(and, "courses.search_key LIKE ?")
+			vars = append(vars, "%"+likeEscape.Replace(w)+"%")
+		}
+		if len(and) > 0 {
+			parts = append(parts, "("+strings.Join(and, " AND ")+")")
+		}
+	}
+	if len(parts) == 0 {
+		return clause.Expr{}, false
+	}
+	return clause.Expr{SQL: "(" + strings.Join(parts, " OR ") + ")", Vars: vars}, true
+}
+
+// UniversityHit is a search result with its course counts.
+type UniversityHit struct {
+	models.University
+	// Courses is how many courses are known; FieldCourses how many match
+	// the field filter.
+	Courses      int `json:"courses"`
+	FieldCourses int `json:"field_courses"`
+}
+
+// SearchCatalog searches universities like Search. With fields, the
+// universities whose known courses match one come first; the rest follow,
+// since most course lists haven't been read yet.
+func SearchCatalog(ctx context.Context, db *gorm.DB, q string, countries, fields []string, limit int) ([]UniversityHit, error) {
+	var first []models.University
+	match, hasField := fieldMatch(fields)
+	if hasField {
+		tx, ok := nameFilter(db.WithContext(ctx).Model(&models.University{}), q, countries)
+		if ok {
+			sub := db.Model(&models.Course{}).Select("1").Where("courses.university_id = universities.id").Where(match)
+			if err := tx.Where("EXISTS (?)", sub).Order("universities.name_key").Limit(limit).Find(&first).Error; err != nil {
+				return nil, fmt.Errorf("search universities by field: %w", err)
+			}
+		}
+	}
+	rest, err := Search(ctx, db, q, countries, limit)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[uint]bool{}
+	hits := []UniversityHit{}
+	for _, u := range append(first, rest...) {
+		if !seen[u.ID] && len(hits) < limit {
+			seen[u.ID] = true
+			hits = append(hits, UniversityHit{University: u})
+		}
+	}
+	if len(hits) == 0 {
+		return hits, nil
+	}
+	ids := make([]uint, len(hits))
+	for i, h := range hits {
+		ids[i] = h.ID
+	}
+	var counts []struct {
+		UniversityID uint
+		N, F         int
+	}
+	sel := "university_id, count(*) AS n, 0 AS f"
+	var vars []any
+	if hasField {
+		sel = "university_id, count(*) AS n, count(*) FILTER (WHERE " + match.SQL + ") AS f"
+		vars = match.Vars
+	}
+	if err := db.WithContext(ctx).Model(&models.Course{}).Select(sel, vars...).Where("university_id IN ?", ids).
+		Group("university_id").Scan(&counts).Error; err != nil {
+		return nil, fmt.Errorf("count courses: %w", err)
+	}
+	by := map[uint][2]int{}
+	for _, c := range counts {
+		by[c.UniversityID] = [2]int{c.N, c.F}
+	}
+	for i := range hits {
+		hits[i].Courses, hits[i].FieldCourses = by[hits[i].ID][0], by[hits[i].ID][1]
+	}
+	return hits, nil
+}
+
+// CourseFilter narrows a university's courses by words and fields.
+func CourseFilter(tx *gorm.DB, q string, fields []string) *gorm.DB {
+	for _, w := range strings.Fields(fold(Key(q))) {
+		if !stopWords[w] {
+			tx = tx.Where("courses.search_key LIKE ?", "%"+likeEscape.Replace(w)+"%")
+		}
+	}
+	if m, ok := fieldMatch(fields); ok {
+		tx = tx.Where(m)
+	}
+	return tx
 }
 
 // ByLink finds the directory's university whose website a page belongs

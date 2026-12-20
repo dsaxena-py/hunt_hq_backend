@@ -76,6 +76,13 @@ type University struct {
 	// SearchKey is the name without accents plus English names for German
 	// ones ("technische universitat munchen technical university munich").
 	SearchKey string `gorm:"not null;default:''" json:"-"`
+
+	// The course list, read from the university's own pages: CoursesStatus
+	// is "", reading, ready or failed; CoursesPages are the pages read.
+	CoursesStatus string                      `gorm:"not null;default:''" json:"courses_status"`
+	CoursesError  string                      `gorm:"not null;default:''" json:"courses_error"`
+	CoursesAt     *time.Time                  `json:"courses_at"`
+	CoursesPages  datatypes.JSONSlice[string] `gorm:"type:jsonb;not null;default:'[]'" json:"courses_pages"`
 }
 
 // Program statuses, in order.
@@ -101,10 +108,12 @@ type CollegeProgram struct {
 
 	// UniversityID is set when it's from the directory; University and
 	// Country are copied so the entry stays readable either way.
-	UniversityID *uint  `json:"university_id"`
-	University   string `gorm:"not null" json:"university"`
-	Country      string `gorm:"not null" json:"country"`
-	Website      string `gorm:"not null;default:''" json:"website"`
+	UniversityID *uint `json:"university_id"`
+	// CourseID is set when it was added from the course catalog.
+	CourseID   *uint  `gorm:"index" json:"course_id"`
+	University string `gorm:"not null" json:"university"`
+	Country    string `gorm:"not null" json:"country"`
+	Website    string `gorm:"not null;default:''" json:"website"`
 
 	Program string `gorm:"not null;default:''" json:"program"` // e.g. "MS Computer Science"
 	Level   string `gorm:"not null;default:''" json:"level"`

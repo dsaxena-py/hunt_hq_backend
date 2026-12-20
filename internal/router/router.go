@@ -37,6 +37,7 @@ type Deps struct {
 	College *colleges.Reader
 	// Essays reviews and drafts College hunt essays.
 	Essays         *colleges.Essays
+	Catalog        *colleges.Catalog
 	SignupsEnabled bool
 	AdminEmails    []string
 	// Mail sends password reset emails; AppURL is the dashboard's address
@@ -105,11 +106,16 @@ func New(d Deps) *gin.Engine {
 
 	// College hunt: the student profile, the university directory and the
 	// shortlist (internal/colleges).
-	college := &handlers.CollegeHandler{DB: d.DB, Reader: d.College, Essays: d.Essays}
+	college := &handlers.CollegeHandler{DB: d.DB, Reader: d.College, Essays: d.Essays, Catalog: d.Catalog}
 	priv.PATCH("/account/mode", college.SetMode)
 	priv.GET("/college/profile", college.GetProfile)
 	priv.PUT("/college/profile", college.SaveProfile)
 	priv.GET("/universities", college.Universities)
+	priv.GET("/universities/:id", college.GetUniversity)
+	priv.POST("/universities/:id/courses/read", college.ReadUniversity)
+	priv.GET("/courses/:id", college.GetCourse)
+	priv.POST("/courses/:id/read", college.ReadCourse)
+	priv.POST("/courses/:id/add", underCollegeLimit(d.DB), college.AddCourse)
 	priv.GET("/college/programs", college.Programs)
 	priv.POST("/college/programs", underCollegeLimit(d.DB), college.AddProgram)
 	priv.POST("/college/programs/from-link", underCollegeLimit(d.DB), college.AddFromLink)

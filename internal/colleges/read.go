@@ -183,31 +183,43 @@ var (
 	digitRun = regexp.MustCompile(`\d+`)
 )
 
+// pageCheck checks quotes against a page's text.
+type pageCheck struct{ text string }
+
+func newPageCheck(page string) pageCheck { return pageCheck{norm(page)} }
+
+// onPage: the quote is on the page (ignoring case, punctuation and spacing).
+func (pc pageCheck) onPage(q string) bool {
+	n := norm(q)
+	return n != "" && len([]rune(q)) <= maxQuote && strings.Contains(pc.text, n)
+}
+
+// numbersIn: every number in value appears in quote.
+func numbersIn(value, quote string) bool {
+	qn := digitRun.FindAllString(quote, -1)
+	for _, n := range digitRun.FindAllString(value, -1) {
+		if !slices.Contains(qn, n) && !strings.Contains(strings.ReplaceAll(quote, ",", ""), n) {
+			return false
+		}
+	}
+	return true
+}
+
+// quoted keeps a value only if its quote is on the page and backs its numbers.
+func (pc pageCheck) quoted(q models.Quoted, maxLen int) models.Quoted {
+	q.Value, q.Quote = strings.TrimSpace(q.Value), strings.TrimSpace(q.Quote)
+	if q.Value == "" || !pc.onPage(q.Quote) || !numbersIn(q.Value, q.Quote) || len([]rune(q.Value)) > maxLen {
+		return models.Quoted{}
+	}
+	return q
+}
+
 // Verify keeps only facts whose quote is on the page and whose value is
 // backed by it: numbers in a value must appear in its quote, and a date
 // stays only when the quote states its year. Nothing else is kept.
 func Verify(d models.ProgramDetails, page string) models.ProgramDetails {
-	text := norm(page)
-	onPage := func(q string) bool {
-		n := norm(q)
-		return n != "" && len([]rune(q)) <= maxQuote && strings.Contains(text, n)
-	}
-	numbersIn := func(value, quote string) bool {
-		qn := digitRun.FindAllString(quote, -1)
-		for _, n := range digitRun.FindAllString(value, -1) {
-			if !slices.Contains(qn, n) && !strings.Contains(strings.ReplaceAll(quote, ",", ""), n) {
-				return false
-			}
-		}
-		return true
-	}
-	quoted := func(q models.Quoted, maxLen int) models.Quoted {
-		q.Value, q.Quote = strings.TrimSpace(q.Value), strings.TrimSpace(q.Quote)
-		if q.Value == "" || !onPage(q.Quote) || !numbersIn(q.Value, q.Quote) || len([]rune(q.Value)) > maxLen {
-			return models.Quoted{}
-		}
-		return q
-	}
+	pc := newPageCheck(page)
+	onPage, quoted := pc.onPage, pc.quoted
 	out := models.ProgramDetails{
 		Program:        quoted(d.Program, 200),
 		Duration:       quoted(d.Duration, 100),
@@ -284,7 +296,12 @@ Rules:
 
 var (
 	quotedSchema = claude.Object(map[string]any{"value": claude.String(), "quote": claude.String()})
-	pageSchema   = claude.Object(map[string]any{
+	pageSchema   = claude.Object(pageProps())
+)
+
+// pageProps are the schema properties of a program page's details.
+func pageProps() map[string]any {
+	return map[string]any{
 		"program":         quotedSchema,
 		"level":           claude.String("", models.LevelBachelor, models.LevelMaster, models.LevelPhD),
 		"duration":        quotedSchema,
@@ -301,8 +318,8 @@ var (
 		"documents": claude.Array(claude.Object(map[string]any{
 			"kind": claude.String(DocumentKinds...), "label": claude.String(), "count": claude.Integer(), "quote": claude.String(),
 		})),
-	})
-)
+	}
+}
 
 // ReadProgram asks Claude what the page states.
 func (a ClaudeAI) ReadProgram(ctx context.Context, in PageInput) (*models.ProgramDetails, error) {
