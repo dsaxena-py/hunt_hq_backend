@@ -34,8 +34,8 @@ const (
 	catalogStale = 5 * time.Minute
 	// DailyUniversityReads and DailyCourseReads cap the new reads one
 	// student can start in 24 hours (reads others started are free).
-	DailyUniversityReads = 20
-	DailyCourseReads     = 40
+	DailyUniversityReads = 5
+	DailyCourseReads     = 15
 
 	maxListPages  = 3
 	maxCandidates = 300
