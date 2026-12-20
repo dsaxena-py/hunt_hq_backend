@@ -57,6 +57,48 @@ var Offers = []Offer{
 	{India, models.PlanStarter, 3, 199900, "inr", false},
 	{India, models.PlanPro, 1, 149900, "inr", false},
 	{India, models.PlanPro, 3, 399900, "inr", false},
+	// College hunt. Students outside India pay the US prices.
+	{US, models.PlanCollegeStarter, 1, 1900, "usd", true},
+	{US, models.PlanCollegeStarter, 3, 4900, "usd", true},
+	{US, models.PlanCollegePro, 1, 3900, "usd", true},
+	{US, models.PlanCollegePro, 3, 9900, "usd", true},
+	{India, models.PlanCollegeStarter, 1, 79900, "inr", false},
+	{India, models.PlanCollegeStarter, 3, 199900, "inr", false},
+	{India, models.PlanCollegePro, 1, 149900, "inr", false},
+	{India, models.PlanCollegePro, 3, 399900, "inr", false},
+}
+
+// CollegeRegion is where a College student pays: India in rupees, everyone
+// else in US dollars.
+func CollegeRegion(market string) string {
+	if market == India {
+		return India
+	}
+	return US
+}
+
+// OffersFor lists a product's prices in a region.
+func OffersFor(product, region string) []Offer {
+	out := []Offer{}
+	for _, o := range Offers {
+		if _, prod := plans.TierOf(o.Plan); prod == product && o.Region == region {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// PlanTitle is a plan's name for people, e.g. "Hunt HQ College Pro".
+func PlanTitle(plan string) string {
+	t, prod := plans.TierOf(plan)
+	name := "Starter"
+	if t == plans.Pro {
+		name = "Pro"
+	}
+	if prod == plans.College {
+		return "Hunt HQ College " + name
+	}
+	return "Hunt HQ " + name
 }
 
 // FindOffer looks up a price.
@@ -99,7 +141,7 @@ func (s *Service) Enabled() bool { return s != nil && s.Stripe != nil }
 func productID(plan string) string { return "hunthq_" + plan }
 
 func planOfProduct(id string) string {
-	for _, p := range []string{models.PlanStarter, models.PlanPro} {
+	for _, p := range []string{models.PlanStarter, models.PlanPro, models.PlanCollegeStarter, models.PlanCollegePro} {
 		if productID(p) == id {
 			return p
 		}
@@ -120,11 +162,7 @@ func (s *Service) product(ctx context.Context, plan string) (string, error) {
 	}
 	_, err := s.Stripe.V1Products.Retrieve(ctx, id, nil)
 	if isMissing(err) {
-		name := "Hunt HQ Starter"
-		if plan == models.PlanPro {
-			name = "Hunt HQ Pro"
-		}
-		_, err = s.Stripe.V1Products.Create(ctx, &stripe.ProductCreateParams{ID: stripe.String(id), Name: stripe.String(name)})
+		_, err = s.Stripe.V1Products.Create(ctx, &stripe.ProductCreateParams{ID: stripe.String(id), Name: stripe.String(PlanTitle(plan))})
 	}
 	if err != nil {
 		return "", fmt.Errorf("stripe product %s: %w", id, err)
@@ -164,13 +202,21 @@ func (s *Service) Checkout(ctx context.Context, u *models.User, o Offer, promo *
 		return "", ErrDisabled
 	}
 	now := time.Now()
-	cur := plans.Of(*u, now)
+	tier, product := plans.TierOf(o.Plan)
+	cur, other, otherName := plans.Of(*u, now), plans.CollegeOf(*u, now), "College"
+	if product == plans.College {
+		cur, other, otherName = other, cur, "Jobs"
+	}
 	switch {
 	case hasSubscription(*u, now):
-		return "", UserError{"You already have a subscription. Change or cancel it with Manage billing."}
+		return "", UserError{"You already have a subscription. Change or cancel it on the Plans page."}
+	case other.Paid:
+		// One paid plan per account.
+		return "", UserError{fmt.Sprintf("You have the %s %s until %s. An account holds one paid plan at a time, so you can buy this one after it ends.",
+			otherName, cur.Tier.Name(), other.Until.Format("Jan 2, 2006"))}
 	case o.Renews && cur.Paid:
 		return "", UserError{fmt.Sprintf("Your %s pass runs until %s. You can subscribe after it ends.", cur.Tier.Name(), cur.Until.Format("Jan 2, 2006"))}
-	case cur.Tier == plans.Pro && o.Plan == models.PlanStarter:
+	case cur.Tier == plans.Pro && tier == plans.Starter:
 		return "", UserError{fmt.Sprintf("You have Pro until %s. You can buy Starter after it ends.", cur.Until.Format("Jan 2, 2006"))}
 	}
 	if promo != nil && !o.Renews {
@@ -224,7 +270,7 @@ func (s *Service) Checkout(ctx context.Context, u *models.User, o Offer, promo *
 		params.AllowedPaymentMethodTypes = []*string{stripe.String("card")}
 		params.PaymentIntentData = &stripe.CheckoutSessionCreatePaymentIntentDataParams{
 			Metadata:    meta,
-			Description: stripe.String(fmt.Sprintf("Hunt HQ %s, %d month pass", o.Plan, o.Months)),
+			Description: stripe.String(fmt.Sprintf("%s, %d month pass", PlanTitle(o.Plan), o.Months)),
 		}
 	}
 	sess, err := s.Stripe.V1CheckoutSessions.Create(ctx, params)
@@ -480,11 +526,15 @@ func (s *Service) SessionCompleted(ctx context.Context, sessionID string) error 
 func passGrant(u models.User, o Offer, now time.Time) map[string]any {
 	start := now
 	plan := o.Plan
-	running := u.Plan != "" && !u.PlanRenews && u.PlanUntil != nil && u.PlanUntil.After(now)
+	curTier, curProduct := plans.TierOf(u.Plan)
+	newTier, newProduct := plans.TierOf(o.Plan)
+	// Checkout refuses a pass while another product's plan runs; should one
+	// get through anyway, the new pass starts now and replaces it.
+	running := u.Plan != "" && !u.PlanRenews && u.PlanUntil != nil && u.PlanUntil.After(now) && curProduct == newProduct
 	if running {
 		start = *u.PlanUntil
-		if u.Plan == models.PlanPro {
-			plan = models.PlanPro
+		if curTier == plans.Pro && newTier == plans.Starter {
+			plan = u.Plan
 		}
 	}
 	updates := map[string]any{

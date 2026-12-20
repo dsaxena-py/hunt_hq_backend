@@ -37,6 +37,10 @@ type User struct {
 	// used the app from (internal/region), "" when unknown.
 	IPCountry string `gorm:"not null;default:''" json:"-"`
 
+	// Mode is what the user is hunting: ModeJobs or ModeCollege, chosen at
+	// sign-up and switchable in the profile.
+	Mode string `gorm:"not null;default:'jobs'" json:"mode"`
+
 	// Preferences. DigestEmail: a daily email of new matches
 	// (internal/digest); on for new accounts. HideStaffing: leave staffing
 	// agencies' jobs off the board.
@@ -83,6 +87,17 @@ type HiddenCompany struct {
 const (
 	PlanStarter = "starter"
 	PlanPro     = "pro"
+	// College hunt's paid plans (separate prices and limits). An account
+	// holds one paid plan at a time, Jobs or College.
+	PlanCollegeStarter = "college_starter"
+	PlanCollegePro     = "college_pro"
+)
+
+// Modes: what the user is hunting. It picks the dashboard and which plan
+// the header and /billing show.
+const (
+	ModeJobs    = "jobs"
+	ModeCollege = "college"
 )
 
 // TrialDays is the length of the free trial. The frontend's Terms of

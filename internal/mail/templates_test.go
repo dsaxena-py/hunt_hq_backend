@@ -46,7 +46,7 @@ func TestResetEmail(t *testing.T) {
 }
 
 func TestWelcomeEmail(t *testing.T) {
-	m, err := WelcomeEmail(appURL(), "sam@example.com", "Sam", 14, time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC))
+	m, err := WelcomeEmail(appURL(), "sam@example.com", "Sam", 14, time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC), "jobs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,15 +62,33 @@ func TestWelcomeEmail(t *testing.T) {
 }
 
 func TestNamesAreEscaped(t *testing.T) {
-	m, err := WelcomeEmail(appURL(), "x@example.com", `<img src=x onerror=alert(1)>`, 14, time.Now())
+	m, err := WelcomeEmail(appURL(), "x@example.com", `<img src=x onerror=alert(1)>`, 14, time.Now(), "jobs")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(m.HTML, "<img src=x") {
 		t.Error("first name was not escaped")
 	}
-	m, _ = WelcomeEmail(appURL(), "x@example.com", "  ", 14, time.Now())
+	m, _ = WelcomeEmail(appURL(), "x@example.com", "  ", 14, time.Now(), "jobs")
 	if !strings.Contains(m.HTML, "Hi there,") {
 		t.Error("blank name should fall back to a plain greeting")
+	}
+}
+
+func TestCollegeWelcomeEmail(t *testing.T) {
+	m, err := WelcomeEmail(appURL(), "sam@example.com", "Sam", 14, time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC), "college")
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview(t, "welcome-college.html", m)
+	for _, want := range []string{"Hi Sam,", "Hunt HQ College", "/college/welcome", "Germany", "never applies to a university"} {
+		if !strings.Contains(m.HTML, want) || !strings.Contains(m.Text, strings.ReplaceAll(want, "’", "’")) {
+			t.Errorf("college welcome lacks %q", want)
+		}
+	}
+	for _, jobsOnly := range []string{"employer", "LinkedIn", "every 4 hours"} {
+		if strings.Contains(m.HTML, jobsOnly) {
+			t.Errorf("college welcome mentions %q", jobsOnly)
+		}
 	}
 }

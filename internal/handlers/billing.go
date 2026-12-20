@@ -14,6 +14,7 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/billing"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/plans"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/region"
 )
 
 // BillingHandler serves plans, Stripe Checkout and Stripe's webhooks.
@@ -23,10 +24,16 @@ type BillingHandler struct {
 }
 
 type billingState struct {
-	Enabled bool                        `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// Product is the user's mode: "jobs" or "college". Plan, Offers and
+	// Region are for that product.
+	Product string                      `json:"product"`
 	Plan    plans.Plan                  `json:"plan"`
 	Usage   plans.Usage                 `json:"usage"`
 	Tiers   map[plans.Tier]plans.Limits `json:"tiers"`
+	// College: usage and limits of College plans (College mode only).
+	CollegeUsage *plans.CollegeUsage                `json:"college_usage,omitempty"`
+	CollegeTiers map[plans.Tier]plans.CollegeLimits `json:"college_tiers,omitempty"`
 	// Offers are the prices of the user's market (none where Hunt HQ isn't open).
 	Offers []billing.Offer `json:"offers"`
 	// Region is the user's market: "us", "in", or "" (not open yet).
@@ -40,31 +47,58 @@ type billingState struct {
 func (h *BillingHandler) Get(c *gin.Context) {
 	ctx := c.Request.Context()
 	u := currentUser(c)
+	info, err := RegionOf(h.DB, c)
+	if err != nil {
+		dbError(c, err)
+		return
+	}
+	if u.Mode == models.ModeCollege {
+		h.getCollege(c, u, info.Region, info.Country)
+		return
+	}
 	p := plans.Of(*u, time.Now())
 	usage, err := plans.UsageOf(ctx, h.DB, *u, p)
 	if err != nil {
 		dbError(c, err)
 		return
 	}
-	info, err := RegionOf(h.DB, c)
-	if err != nil {
-		dbError(c, err)
-		return
-	}
 	st := billingState{
-		Enabled: h.Billing.Enabled(), Plan: p, Usage: usage, Offers: []billing.Offer{},
+		Enabled: h.Billing.Enabled(), Product: plans.Jobs, Plan: p, Usage: usage, Offers: []billing.Offer{},
 		Region: info.Region, Country: info.Country, HasCustomer: u.StripeCustomerID != "",
 		Tiers: map[plans.Tier]plans.Limits{
 			plans.Free: plans.LimitsFor(plans.Free), plans.Trial: plans.LimitsFor(plans.Trial),
 			plans.Starter: plans.LimitsFor(plans.Starter), plans.Pro: plans.LimitsFor(plans.Pro),
 		},
 	}
-	for _, o := range billing.Offers {
-		if o.Region == info.Region {
-			st.Offers = append(st.Offers, o)
-		}
+	if info.Region != "" {
+		st.Offers = billing.OffersFor(plans.Jobs, info.Region)
 	}
-	if err := h.DB.WithContext(ctx).Where("user_id = ?", u.ID).Order("id DESC").Limit(12).Find(&st.Payments).Error; err != nil {
+	h.respond(c, u, st)
+}
+
+// getCollege is GET /billing in College mode: College plans, which anyone
+// can buy (India in rupees, everywhere else in US dollars).
+func (h *BillingHandler) getCollege(c *gin.Context, u *models.User, market, country string) {
+	p := plans.CollegeOf(*u, time.Now())
+	usage, err := plans.CollegeUsageOf(c.Request.Context(), h.DB, *u, p)
+	if err != nil {
+		dbError(c, err)
+		return
+	}
+	region := billing.CollegeRegion(market)
+	st := billingState{
+		Enabled: h.Billing.Enabled(), Product: plans.College, Plan: p, CollegeUsage: &usage,
+		Offers: billing.OffersFor(plans.College, region), Region: region, Country: country, HasCustomer: u.StripeCustomerID != "",
+		CollegeTiers: map[plans.Tier]plans.CollegeLimits{
+			plans.Free: plans.CollegeLimitsFor(plans.Free), plans.Trial: plans.CollegeLimitsFor(plans.Trial),
+			plans.Starter: plans.CollegeLimitsFor(plans.Starter), plans.Pro: plans.CollegeLimitsFor(plans.Pro),
+		},
+	}
+	h.respond(c, u, st)
+}
+
+func (h *BillingHandler) respond(c *gin.Context, u *models.User, st billingState) {
+	if err := h.DB.WithContext(c.Request.Context()).Where("user_id = ?", u.ID).Order("id DESC").Limit(12).Find(&st.Payments).Error; err != nil {
 		dbError(c, err)
 		return
 	}
@@ -99,12 +133,21 @@ func (h *BillingHandler) Checkout(c *gin.Context) {
 		badRequest(c, "invalid body")
 		return
 	}
-	// Prices of the user's own market only (RequireRegion on the route).
-	region := body.Region
-	if info := regionFrom(c); info != nil {
-		region = info.Region
+	// Prices of the user's own market only: Jobs plans only where Hunt HQ
+	// is open for jobs, College plans everywhere (India in rupees, else USD).
+	info, err := RegionOf(h.DB, c)
+	if err != nil {
+		dbError(c, err)
+		return
 	}
-	o, ok := billing.FindOffer(region, body.Plan, body.Months)
+	market := info.Region
+	if _, product := plans.TierOf(body.Plan); product == plans.College {
+		market = billing.CollegeRegion(info.Region)
+	} else if !region.Open(info.Region) {
+		RegionUnavailable(c, info)
+		return
+	}
+	o, ok := billing.FindOffer(market, body.Plan, body.Months)
 	if !ok {
 		badRequest(c, "unknown plan")
 		return

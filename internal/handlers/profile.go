@@ -51,6 +51,11 @@ type profileResponse struct {
 	IsAdmin bool `json:"is_admin"`
 	// Region: the user's market (US, India, or not open yet).
 	Region region.Info `json:"region"`
+	// Mode: what the user is hunting ("jobs" or "college").
+	Mode string `json:"mode"`
+	// CollegePlan: the user's College plan (Plan is the Jobs one). The
+	// header and /billing show the one of the user's mode.
+	CollegePlan plans.Plan `json:"college_plan"`
 	// AvatarAt: when the profile picture last changed (Unix milliseconds),
 	// 0 without one. The frontend uses it to refresh the cached image.
 	AvatarAt int64 `json:"avatar_at"`
@@ -72,6 +77,8 @@ func (h *ProfileHandler) Get(c *gin.Context) {
 	}
 	resp.trialState = ts
 	resp.Plan = plans.Of(*user, time.Now())
+	resp.CollegePlan = plans.CollegeOf(*user, time.Now())
+	resp.Mode = user.Mode
 	resp.Region = region.Resolve(profile.Country, user.IPCountry)
 	if d, err := pick.Default(c.Request.Context(), h.DB, user.ID); err == nil {
 		resp.Resume = d

@@ -98,6 +98,18 @@ func New(d Deps) *gin.Engine {
 	priv.GET("/auth/me", authH.Me)
 	priv.DELETE("/account", account.DeleteAccount)
 
+	// College hunt: the student profile, the university directory and the
+	// shortlist (internal/colleges).
+	college := &handlers.CollegeHandler{DB: d.DB}
+	priv.PATCH("/account/mode", college.SetMode)
+	priv.GET("/college/profile", college.GetProfile)
+	priv.PUT("/college/profile", college.SaveProfile)
+	priv.GET("/universities", college.Universities)
+	priv.GET("/college/programs", college.Programs)
+	priv.POST("/college/programs", underCollegeLimit(d.DB), college.AddProgram)
+	priv.PATCH("/college/programs/:id", college.UpdateProgram)
+	priv.DELETE("/college/programs/:id", college.DeleteProgram)
+
 	trial := &handlers.TrialHandler{DB: d.DB, Admins: d.AdminEmails}
 	priv.GET("/trial", trial.Get)
 	priv.POST("/trial/extension", trial.RequestExtension)
@@ -123,7 +135,7 @@ func New(d Deps) *gin.Engine {
 	api.POST("/billing/webhook", bill.Webhook)
 	priv.GET("/billing", bill.Get)
 	priv.GET("/billing/promo", bill.CheckPromo)
-	priv.POST("/billing/checkout", inRegion, bill.Checkout)
+	priv.POST("/billing/checkout", bill.Checkout) // checks the market itself (College is open everywhere)
 	priv.POST("/billing/portal", bill.Portal)
 	priv.POST("/billing/change", bill.Change)
 

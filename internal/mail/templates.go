@@ -117,8 +117,12 @@ Hunt HQ
 	return Message{To: to, Subject: e.Subject, Text: text, HTML: html}, nil
 }
 
-// WelcomeEmail greets a new account and walks through the first steps.
-func WelcomeEmail(appURL, to, firstName string, trialDays int, trialEnds time.Time) (Message, error) {
+// WelcomeEmail greets a new account and walks through the first steps of
+// its mode (Jobs or College).
+func WelcomeEmail(appURL, to, firstName string, trialDays int, trialEnds time.Time, mode string) (Message, error) {
+	if mode == "college" {
+		return collegeWelcome(appURL, to, firstName, trialDays, trialEnds)
+	}
 	start := appURL + "/welcome"
 	ends := trialEnds.Format("Jan 2, 2006")
 	e := email{
@@ -284,4 +288,63 @@ func CheckinEmail(appURL, to, firstName string, jobs []JobRow, unsubscribe, oneC
 		"List-Unsubscribe":      "<" + oneClick + ">",
 		"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
 	}}, nil
+}
+
+// collegeWelcome is the welcome email for College hunt. Its claims must
+// match what College hunt does.
+func collegeWelcome(appURL, to, firstName string, trialDays int, trialEnds time.Time) (Message, error) {
+	start := appURL + "/college/welcome"
+	ends := trialEnds.Format("Jan 2, 2006")
+	e := email{
+		AppURL:      appURL,
+		Subject:     "Welcome to Hunt HQ College",
+		Preheader:   fmt.Sprintf("Your %d-day free trial has started. Here’s how to set up your college shortlist.", trialDays),
+		Hero:        "hero-welcome.png",
+		HeroAlt:     "A desk at sunrise with cards on a laptop",
+		Eyebrow:     "Welcome to Hunt HQ College",
+		Title:       "Every application,",
+		TitleAccent: "in one place.",
+		Greeting:    greeting(firstName),
+		Paragraphs: []template.HTML{
+			"Thanks for joining. Hunt HQ keeps your college shortlist, deadlines and application progress together, for universities in the US, the UK, Canada, Australia, Germany and India.",
+		},
+		Facts: []fact{
+			{"Free trial", fmt.Sprintf("%d days", trialDays)},
+			{"Trial ends", ends},
+			{"Card needed", "None"},
+		},
+		Button:     &button{Label: "Set up your profile", URL: start},
+		StepsTitle: "Three steps to get going",
+		Steps: []step{
+			{"step-resume.png", "Tell us what you want to study", "Your level, fields, countries, intake and test scores."},
+			{"step-search.png", "Shortlist programs", "Find universities in the six countries and add the programs you’re considering, with their deadlines."},
+			{"step-morning.png", "Track each one", "Move programs from researching to applied to admitted, and see what’s due next."},
+		},
+		Note:   "Hunt HQ never applies to a university for you.",
+		Footer: "You’re getting this because you created a Hunt HQ account with this address.",
+	}
+	html, err := e.render()
+	if err != nil {
+		return Message{}, err
+	}
+	text := fmt.Sprintf(`%s
+
+Welcome to Hunt HQ College. Hunt HQ keeps your college shortlist, deadlines and application progress together, for universities in the US, the UK, Canada, Australia, Germany and India.
+
+Your %d-day free trial has started and runs until %s. No card needed.
+
+Three steps to get going:
+
+1. Tell us what you want to study: your level, fields, countries, intake and test scores.
+2. Shortlist programs. Find universities in the six countries and add the programs you’re considering, with their deadlines.
+3. Track each one. Move programs from researching to applied to admitted, and see what’s due next.
+
+Get started: %s
+
+Hunt HQ never applies to a university for you.
+
+Hunt HQ
+%s
+`, e.Greeting, trialDays, ends, start, SiteURL)
+	return Message{To: to, Subject: e.Subject, Text: text, HTML: html}, nil
 }

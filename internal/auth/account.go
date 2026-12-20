@@ -131,6 +131,8 @@ func userTables() []any {
 	return []any{
 		&models.Alert{},
 		&models.Avatar{},
+		&models.CollegeProfile{},
+		&models.CollegeProgram{},
 		&models.QuotaUse{},
 		&models.Payment{},
 		&models.PromoRedemption{},

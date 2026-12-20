@@ -68,6 +68,8 @@ func TestDigest(t *testing.T) {
 	in := user("digest-in@example.com", "IN")
 	off := user("digest-off@example.com", "US")
 	none := user("digest-none@example.com", "US")
+	college := user("digest-college@example.com", "US")
+	db.Model(&models.User{}).Where("id = ?", college.ID).Update("mode", models.ModeCollege)
 	t.Cleanup(func() {
 		for _, u := range users {
 			db.Where("user_id = ?", u.ID).Delete(&models.Job{})
@@ -106,6 +108,7 @@ func TestDigest(t *testing.T) {
 	db.Create(&models.HiddenCompany{UserID: us.ID, Name: "Hooli", Key: visa.Key("Hooli")})
 	job(in, "India Role", "Infosys", 50, "new")
 	job(off, "Off Role", "Acme", 50, "new")
+	job(college, "College Role", "Acme", 50, "new") // saved searches from before switching to College
 
 	box := &inbox{}
 	svc := &Service{DB: db, Mail: box, AppURL: "https://app.test"}
@@ -142,8 +145,8 @@ func TestDigest(t *testing.T) {
 		m.Headers["List-Unsubscribe-Post"] != "List-Unsubscribe=One-Click" {
 		t.Errorf("headers %v", m.Headers)
 	}
-	if len(box.to(off.Email)) != 0 || len(box.to(none.Email)) != 0 {
-		t.Error("emailed a user who turned it off, or who has no jobs")
+	if len(box.to(off.Email)) != 0 || len(box.to(none.Email)) != 0 || len(box.to(college.Email)) != 0 {
+		t.Error("emailed a user who turned it off, has no jobs, or is in College mode")
 	}
 
 	// Once a day: a later check the same morning sends nothing.

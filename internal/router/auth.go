@@ -101,3 +101,23 @@ func underLimit(db *gorm.DB, model any, limit func(plans.Limits) int, one, many 
 		c.Next()
 	}
 }
+
+// underCollegeLimit allows shortlisting one more program while the user has
+// fewer than their College plan allows.
+func underCollegeLimit(db *gorm.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := handlers.CurrentUser(c)
+		p := plans.CollegeOf(*u, time.Now())
+		var n int64
+		if err := db.WithContext(c.Request.Context()).Model(&models.CollegeProgram{}).Where("user_id = ?", u.ID).Count(&n).Error; err != nil {
+			c.Error(err)
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			return
+		}
+		if l := p.College.Programs; int(n) >= l {
+			handlers.PlanLimit(c, p.CountMessage(l, "program on the shortlist", "programs on the shortlist"))
+			return
+		}
+		c.Next()
+	}
+}

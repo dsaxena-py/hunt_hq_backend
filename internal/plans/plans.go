@@ -45,11 +45,63 @@ var limits = map[Tier]Limits{
 	Pro:     {Searches: 10, Watchlist: 25, Applications: 25, ResumeChecks: 100, InterviewPreps: 20, ResumeReads: 20, MockInterviews: 20, OfferPlans: 20},
 }
 
+// Products: the two things a plan can be for.
+const (
+	Jobs    = models.ModeJobs
+	College = models.ModeCollege
+)
+
+// CollegeLimits are College hunt's limits. Programs is how many can be
+// tracked at once; the rest are per 30 days (in total during the trial).
+type CollegeLimits struct {
+	Programs     int `json:"programs"`
+	PageReads    int `json:"page_reads"`
+	EssayReviews int `json:"essay_reviews"`
+}
+
+var collegeLimits = map[Tier]CollegeLimits{
+	Free:    {Programs: 5, PageReads: 2, EssayReviews: 1},
+	Trial:   {Programs: 15, PageReads: 10, EssayReviews: 5},
+	Starter: {Programs: 15, PageReads: 30, EssayReviews: 20},
+	Pro:     {Programs: 40, PageReads: 100, EssayReviews: 60},
+}
+
+// CollegeLimitsFor returns a tier's College limits.
+func CollegeLimitsFor(t Tier) CollegeLimits { return collegeLimits[t] }
+
+// TierOf splits a stored plan name into its tier and product ("" tier for
+// none or unknown).
+func TierOf(plan string) (Tier, string) {
+	switch plan {
+	case models.PlanStarter:
+		return Starter, Jobs
+	case models.PlanPro:
+		return Pro, Jobs
+	case models.PlanCollegeStarter:
+		return Starter, College
+	case models.PlanCollegePro:
+		return Pro, College
+	}
+	return "", ""
+}
+
+// PlanName is the stored plan name of a product's tier.
+func PlanName(t Tier, product string) string {
+	if product == College {
+		return "college_" + string(t)
+	}
+	return string(t)
+}
+
 // LimitsFor returns a tier's limits.
 func LimitsFor(t Tier) Limits { return limits[t] }
 
 // Kinds of counted uses (models.QuotaUse.Kind).
 const (
+	// College hunt: Claude reading a program page, reviewing an essay.
+	PageRead    = "page_read"
+	EssayReview = "essay_review"
+
 	ResumeCheck   = "resume_check"
 	InterviewPrep = "interview_prep"
 	ResumeRead    = "resume_read"
@@ -66,8 +118,12 @@ const Grace = 2 * 24 * time.Hour
 
 // Plan is where a user stands now.
 type Plan struct {
-	Tier   Tier   `json:"tier"`
-	Limits Limits `json:"limits"`
+	Tier Tier `json:"tier"`
+	// Product: Jobs or College. Limits are Jobs limits (zero on a College
+	// plan); College holds College limits.
+	Product string         `json:"product"`
+	Limits  Limits         `json:"limits"`
+	College *CollegeLimits `json:"college,omitempty"`
 	// Until: when a paid plan or the trial ends (nil on Free). For a
 	// renewing subscription, the next renewal date (access runs Grace
 	// past it).
@@ -85,10 +141,41 @@ type Plan struct {
 	AppsStart   time.Time `json:"-"`
 }
 
-// Of works out a user's plan as of now.
-func Of(u models.User, now time.Time) Plan {
-	if u.Plan != "" && u.PlanUntil != nil && u.PlanUntil.After(now) && (u.Plan == models.PlanStarter || u.Plan == models.PlanPro) {
-		t := Tier(u.Plan)
+// Of works out a user's Jobs plan as of now.
+func Of(u models.User, now time.Time) Plan { return withProduct(of(u, now, Jobs), Jobs) }
+
+// CollegeOf works out a user's College plan as of now. The free trial
+// covers both products; a paid plan covers only its own.
+func CollegeOf(u models.User, now time.Time) Plan { return withProduct(of(u, now, College), College) }
+
+// ForMode is the plan of the product the user is hunting with now.
+func ForMode(u models.User, now time.Time) Plan {
+	if u.Mode == College {
+		return CollegeOf(u, now)
+	}
+	return Of(u, now)
+}
+
+// ForKind is the plan that counts a kind of use.
+func ForKind(u models.User, kind string, now time.Time) Plan {
+	if kind == PageRead || kind == EssayReview {
+		return CollegeOf(u, now)
+	}
+	return Of(u, now)
+}
+
+func withProduct(p Plan, product string) Plan {
+	p.Product = product
+	if product == College {
+		c := collegeLimits[p.Tier]
+		p.College = &c
+		p.Limits = Limits{}
+	}
+	return p
+}
+
+func of(u models.User, now time.Time, product string) Plan {
+	if t, prod := TierOf(u.Plan); t != "" && prod == product && u.PlanUntil != nil && u.PlanUntil.After(now) {
 		start := now.Add(-Month)
 		if u.PlanStartedAt != nil && u.PlanStartedAt.After(start) {
 			start = *u.PlanStartedAt
@@ -133,6 +220,14 @@ func (p Plan) Limit(kind string) int {
 	case OfferPlan:
 		return p.Limits.OfferPlans
 	}
+	if p.College != nil {
+		switch kind {
+		case PageRead:
+			return p.College.PageReads
+		case EssayReview:
+			return p.College.EssayReviews
+		}
+	}
 	return 0
 }
 
@@ -155,6 +250,8 @@ var kindNames = map[string][2]string{
 	ResumeRead:    {"resume read", "resume reads"},
 	MockInterview: {"mock interview", "mock interviews"},
 	OfferPlan:     {"offer plan", "offer plans"},
+	PageRead:      {"program page read", "program page reads"},
+	EssayReview:   {"essay review", "essay reviews"},
 }
 
 func plural(n int, one, many string) string {
@@ -220,7 +317,7 @@ func Used(ctx context.Context, db *gorm.DB, userID uint, kind string, since time
 // ID (0 when used up). A per-user lock keeps two requests from both taking
 // the last one.
 func Take(ctx context.Context, db *gorm.DB, u models.User, kind string, now time.Time) (uint, Plan, error) {
-	p := Of(u, now)
+	p := ForKind(u, kind, now)
 	limit := p.Limit(kind)
 	var id uint
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -309,6 +406,29 @@ type Usage struct {
 	ResumeReads    int `json:"resume_reads"`
 	MockInterviews int `json:"mock_interviews"`
 	OfferPlans     int `json:"offer_plans"`
+}
+
+// CollegeUsage is what the user has used of their College plan.
+type CollegeUsage struct {
+	Programs     int `json:"programs"`
+	PageReads    int `json:"page_reads"`
+	EssayReviews int `json:"essay_reviews"`
+}
+
+// CollegeUsageOf counts the user's use of each College limit.
+func CollegeUsageOf(ctx context.Context, db *gorm.DB, u models.User, p Plan) (CollegeUsage, error) {
+	var us CollegeUsage
+	var n int64
+	if err := db.WithContext(ctx).Model(&models.CollegeProgram{}).Where("user_id = ?", u.ID).Count(&n).Error; err != nil {
+		return us, err
+	}
+	us.Programs = int(n)
+	var err error
+	if us.PageReads, err = Used(ctx, db, u.ID, PageRead, p.PeriodStart); err != nil {
+		return us, err
+	}
+	us.EssayReviews, err = Used(ctx, db, u.ID, EssayReview, p.PeriodStart)
+	return us, err
 }
 
 // UsageOf counts the user's use of each limit.

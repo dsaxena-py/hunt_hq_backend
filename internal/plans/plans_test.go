@@ -134,3 +134,56 @@ func TestTake(t *testing.T) {
 		t.Errorf("usage: %+v %v", usage, err)
 	}
 }
+
+func TestCollegePlans(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	until := now.AddDate(0, 1, 0)
+	old := now.AddDate(0, -2, 0) // trial long over
+
+	// The trial covers both products.
+	trial := models.User{CreatedAt: now.AddDate(0, 0, -1)}
+	if Of(trial, now).Tier != Trial || CollegeOf(trial, now).Tier != Trial {
+		t.Error("the trial covers Jobs and College")
+	}
+	if c := CollegeOf(trial, now); c.Product != College || c.College == nil || c.College.Programs != 15 || c.Limits != (Limits{}) {
+		t.Errorf("college trial: %+v", c)
+	}
+	if j := Of(trial, now); j.Product != Jobs || j.College != nil {
+		t.Errorf("jobs trial: %+v", j)
+	}
+
+	// A paid plan covers only its own product.
+	college := models.User{CreatedAt: old, Plan: models.PlanCollegePro, PlanUntil: &until}
+	if c, j := CollegeOf(college, now), Of(college, now); c.Tier != Pro || !c.Paid || j.Tier != Free || j.Paid {
+		t.Errorf("college pro: college %s, jobs %s", c.Tier, j.Tier)
+	}
+	jobs := models.User{CreatedAt: old, Plan: models.PlanStarter, PlanUntil: &until}
+	if c, j := CollegeOf(jobs, now), Of(jobs, now); c.Tier != Free || j.Tier != Starter {
+		t.Errorf("jobs starter: college %s, jobs %s", c.Tier, j.Tier)
+	}
+
+	// ForMode follows the user's mode; ForKind the kind's product.
+	college.Mode = models.ModeCollege
+	if ForMode(college, now).Tier != Pro || ForMode(jobs, now).Tier != Starter {
+		t.Error("ForMode")
+	}
+	if ForKind(college, PageRead, now).Limit(PageRead) != 100 || ForKind(college, ResumeCheck, now).Limit(ResumeCheck) != limits[Free].ResumeChecks {
+		t.Error("ForKind")
+	}
+	if Of(college, now).Limit(PageRead) != 0 {
+		t.Error("a Jobs plan has no page reads")
+	}
+	for plan, want := range map[string][2]string{
+		models.PlanStarter: {"starter", Jobs}, models.PlanCollegePro: {"pro", College}, "": {"", ""}, "gold": {"", ""},
+	} {
+		if tier, prod := TierOf(plan); string(tier) != want[0] || prod != want[1] {
+			t.Errorf("TierOf(%q) = %s %s", plan, tier, prod)
+		}
+	}
+	if PlanName(Pro, College) != models.PlanCollegePro || PlanName(Starter, Jobs) != models.PlanStarter {
+		t.Error("PlanName")
+	}
+	if msg := CollegeOf(models.User{CreatedAt: old}, now).UsedUpMessage(EssayReview); !strings.Contains(msg, "1 essay review") {
+		t.Errorf("message: %s", msg)
+	}
+}

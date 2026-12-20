@@ -86,7 +86,7 @@ func (s *Service) SendDue(ctx context.Context, now time.Time) (int, error) {
 	err := s.DB.WithContext(ctx).Raw(`SELECT u.id, u.email, u.last_digest_at, u.ip_country, u.email_token,
 			COALESCE(p.country, '') AS country, COALESCE(p.first_name, '') AS first_name
 		FROM users u LEFT JOIN profiles p ON p.user_id = u.id
-		WHERE u.digest_email AND (u.last_digest_at IS NULL OR u.last_digest_at < ?)
+		WHERE u.digest_email AND u.mode = 'jobs' AND (u.last_digest_at IS NULL OR u.last_digest_at < ?)
 			AND EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = u.id AND j.status = ? AND j.created_at > ?)`,
 		now.Add(-20*time.Hour), models.JobStatusNew, now.Add(-Window)).Scan(&users).Error
 	if err != nil {

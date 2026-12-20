@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/apply"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/capexempt"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/colleges"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/companies"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/digest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/followup"
@@ -63,6 +64,11 @@ func main() {
 		log.Fatalf("migrate: %v", err)
 	}
 
+	if n, err := colleges.Seed(context.Background(), db); err != nil {
+		log.Printf("seed universities: %v", err)
+	} else if n > 0 {
+		log.Printf("added %d universities to the directory", n)
+	}
 	if err := ingest.BackfillWorkSite(context.Background(), db); err != nil {
 		log.Printf("backfill work site: %v", err)
 	}

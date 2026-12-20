@@ -109,7 +109,9 @@ func (s *Service) now() time.Time {
 // SignUp creates a user with an empty profile and signs them in.
 // The first account to sign up takes over data created before accounts
 // existed (rows with user_id 0).
-func (s *Service) SignUp(ctx context.Context, email, password, firstName, lastName string) (*models.User, string, time.Time, error) {
+// SignUp creates an account. mode is what the user is hunting
+// (models.ModeJobs or ModeCollege; anything else means Jobs).
+func (s *Service) SignUp(ctx context.Context, email, password, firstName, lastName string, mode ...string) (*models.User, string, time.Time, error) {
 	email = NormalizeEmail(email)
 	if err := ValidateEmail(email); err != nil {
 		return nil, "", time.Time{}, err
@@ -123,7 +125,10 @@ func (s *Service) SignUp(ctx context.Context, email, password, firstName, lastNa
 	}
 
 	trialEnd := time.Now().AddDate(0, 0, models.TrialDays)
-	user := &models.User{Email: email, PasswordHash: hash, TrialEndsAt: &trialEnd}
+	user := &models.User{Email: email, PasswordHash: hash, TrialEndsAt: &trialEnd, Mode: models.ModeJobs}
+	if len(mode) > 0 && mode[0] == models.ModeCollege {
+		user.Mode = models.ModeCollege
+	}
 	var token string
 	var expires time.Time
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
