@@ -95,7 +95,7 @@ func TestCollegeRoutes(t *testing.T) {
 		t.Fatalf("empty profile: %d %v", code, out)
 	}
 	code, out = call("PUT", "/college/profile", `{"target_level":"master","target_countries":["us","DE"],"target_fields":["Data Science"],
-		"tests":[{"test":"IELTS","score":"7"}],"budget":40000,"budget_currency":"usd","intake_term":"fall","intake_year":2027}`)
+		"tests":[{"test":"IELTS","score":"7"}],"budget":40000,"budget_currency":"usd","intake_term":"fall","intake_year":2027,"citizenship":"in"}`)
 	if code != 200 || out["ready"] != true {
 		t.Fatalf("save profile: %d %v", code, out)
 	}
@@ -103,7 +103,7 @@ func TestCollegeRoutes(t *testing.T) {
 		t.Errorf("France accepted: %d %v", code, out)
 	}
 	_, out = call("GET", "/college/profile", "")
-	if p := out["profile"].(map[string]any); fmt.Sprint(p["target_countries"]) != "[US DE]" || p["budget_currency"] != "USD" {
+	if p := out["profile"].(map[string]any); fmt.Sprint(p["target_countries"]) != "[US DE]" || p["budget_currency"] != "USD" || p["citizenship"] != "IN" {
 		t.Errorf("saved profile: %v", p)
 	}
 

@@ -83,7 +83,7 @@ func (h *CollegeHandler) SaveProfile(c *gin.Context) {
 		Columns: []clause.Column{{Name: "user_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"updated_at", "current_level", "institution", "field", "grade", "grade_scale", "graduation_year", "work_years",
-			"tests", "target_level", "target_fields", "target_countries", "intake_term", "intake_year", "budget", "budget_currency",
+			"tests", "target_level", "target_fields", "target_countries", "intake_term", "intake_year", "budget", "budget_currency", "citizenship",
 		}),
 	}).Create(&in).Error
 	if err != nil {
