@@ -123,7 +123,8 @@ func (h *CollegeHandler) GetUniversity(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	note := ""
-	if h.Catalog.Enabled() && colleges.CoursesDue(*u, time.Now()) && u.CoursesStatus != models.ReadFailed {
+	if u.Website != "" && colleges.CoursesDue(*u, time.Now()) && u.CoursesStatus != models.ReadFailed {
+		// Without Claude this says so, rather than showing an unread list.
 		_, err := h.Catalog.StartCourses(ctx, uid(c), u)
 		if note, err = startNote(err); err != nil {
 			dbError(c, err)
