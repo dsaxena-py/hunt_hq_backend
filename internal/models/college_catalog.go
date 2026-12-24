@@ -123,3 +123,17 @@ type UniversityField struct {
 	DebtMedian     *int   `json:"debt_median"`
 	SearchKey      string `gorm:"not null;default:''" json:"-"`
 }
+
+// FieldLink is a university's own page for a program in a field of study
+// (UniversityField's university, CIP and level). The import checked that
+// the page loads on the university's site; Title is the page's title.
+// Kept apart from UniversityField so Scorecard imports don't drop them.
+type FieldLink struct {
+	ID           uint      `gorm:"primaryKey" json:"-"`
+	UniversityID uint      `gorm:"not null;uniqueIndex:idx_field_link,priority:1" json:"-"`
+	CIP          string    `gorm:"not null;uniqueIndex:idx_field_link,priority:2" json:"-"`
+	Level        string    `gorm:"not null;uniqueIndex:idx_field_link,priority:3" json:"-"`
+	URL          string    `gorm:"not null;uniqueIndex:idx_field_link,priority:4" json:"url"`
+	Title        string    `gorm:"not null;default:''" json:"title"`
+	CheckedAt    time.Time `json:"checked_at"`
+}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -186,9 +187,14 @@ func (h *CollegeHandler) writeUniversity(c *gin.Context, u *models.University, n
 			return
 		}
 	}
+	degreeRows, err := h.degreeRows(c, u.ID, degrees)
+	if err != nil {
+		dbError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"university": u, "courses": rows, "total": total, "note": note,
-		"degrees": degrees, "degrees_total": degreesTotal,
+		"degrees": degreeRows, "degrees_total": degreesTotal,
 		"can_read": h.Catalog.Enabled() && u.Website != "" && colleges.CoursesDue(*u, time.Now()),
 	})
 }
@@ -329,6 +335,104 @@ func (h *CollegeHandler) AddCourse(c *gin.Context) {
 	p := models.CollegeProgram{
 		UserID: uid(c), UniversityID: &u.ID, CourseID: &co.ID, University: u.Name, Country: u.Country, Website: u.Website,
 		Program: co.Name, Level: co.Level, Link: co.Link, Status: models.ProgramResearching, StatusAt: &now,
+	}
+	if len([]rune(p.Program)) > 200 {
+		p.Program = string([]rune(p.Program)[:200])
+	}
+	if err := db.Create(&p).Error; err != nil {
+		dbError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"program": p})
+}
+
+// degreeRow is a field of study with the university's own program pages
+// for it and the student's shortlist entry added from it.
+type degreeRow struct {
+	models.UniversityField
+	Links     []models.FieldLink `json:"links"`
+	ProgramID *uint              `json:"program_id"`
+}
+
+func fieldKey(cip, level string) string { return cip + "|" + level }
+
+func (h *CollegeHandler) degreeRows(c *gin.Context, uniID uint, fields []models.UniversityField) ([]degreeRow, error) {
+	out := make([]degreeRow, len(fields))
+	if len(fields) == 0 {
+		return out, nil
+	}
+	db := h.DB.WithContext(c.Request.Context())
+	var links []models.FieldLink
+	if err := db.Where("university_id = ?", uniID).Order("title, url").Find(&links).Error; err != nil {
+		return nil, err
+	}
+	byField := map[string][]models.FieldLink{}
+	for _, l := range links {
+		byField[fieldKey(l.CIP, l.Level)] = append(byField[fieldKey(l.CIP, l.Level)], l)
+	}
+	var ps []models.CollegeProgram
+	if err := db.Select("id", "field_cip", "level").Where("user_id = ? AND university_id = ? AND field_cip <> ''", uid(c), uniID).Find(&ps).Error; err != nil {
+		return nil, err
+	}
+	listed := map[string]uint{}
+	for _, p := range ps {
+		listed[fieldKey(p.FieldCIP, p.Level)] = p.ID
+	}
+	for i, f := range fields {
+		k := fieldKey(f.CIP, f.Level)
+		out[i] = degreeRow{UniversityField: f, Links: byField[k]}
+		if out[i].Links == nil {
+			out[i].Links = []models.FieldLink{}
+		}
+		if id, ok := listed[k]; ok {
+			out[i].ProgramID = &id
+		}
+	}
+	return out, nil
+}
+
+// AddDegree puts a field of study at a university on the shortlist, named
+// as the field (the student can rename it to the program's own name), with
+// the program's page when exactly one is known. Once per field and level.
+// POST /degrees/:id/add
+func (h *CollegeHandler) AddDegree(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		badRequest(c, "invalid id")
+		return
+	}
+	db := h.DB.WithContext(c.Request.Context())
+	var f models.UniversityField
+	if err := db.First(&f, id).Error; err != nil {
+		dbError(c, err)
+		return
+	}
+	var u models.University
+	if err := db.First(&u, f.UniversityID).Error; err != nil {
+		dbError(c, err)
+		return
+	}
+	var existing models.CollegeProgram
+	if err := db.Where("user_id = ? AND university_id = ? AND field_cip = ? AND level = ?", uid(c), u.ID, f.CIP, f.Level).Limit(1).Find(&existing).Error; err != nil {
+		dbError(c, err)
+		return
+	}
+	if existing.ID != 0 {
+		c.JSON(http.StatusOK, gin.H{"program": existing})
+		return
+	}
+	var links []models.FieldLink
+	if err := db.Where("university_id = ? AND c_ip = ? AND level = ?", u.ID, f.CIP, f.Level).Limit(2).Find(&links).Error; err != nil {
+		dbError(c, err)
+		return
+	}
+	now := time.Now()
+	p := models.CollegeProgram{
+		UserID: uid(c), UniversityID: &u.ID, FieldCIP: f.CIP, University: u.Name, Country: u.Country, Website: u.Website,
+		Program: f.Title, Level: f.Level, Status: models.ProgramResearching, StatusAt: &now,
+	}
+	if len(links) == 1 {
+		p.Link = links[0].URL
 	}
 	if len([]rune(p.Program)) > 200 {
 		p.Program = string([]rune(p.Program)[:200])

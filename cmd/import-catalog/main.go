@@ -2,6 +2,10 @@
 //
 //	import-catalog -cricos      Australia: CRICOS courses (data.gov.au, CC BY 2.5 AU)
 //	import-catalog -scorecard   US: College Scorecard institutions and fields of study
+//	import-catalog -field-links data/field_links.csv
+//	                            US: universities' own program pages for fields of
+//	                            study (each is checked: it must load on the
+//	                            university's site; run after -scorecard)
 //
 // Each source downloads its current files unless other copies are given
 // (-cricos-institutions, -cricos-courses, -scorecard-institutions,
@@ -36,12 +40,13 @@ func main() {
 	scorecard := flag.Bool("scorecard", false, "import College Scorecard figures and fields of study for US universities")
 	scInst := flag.String("scorecard-institutions", colleges.ScorecardInstitutionsURL, "Scorecard institution data, CSV or zip (path or URL)")
 	scFields := flag.String("scorecard-fields", colleges.ScorecardFieldsURL, "Scorecard field-of-study data, CSV or zip (path or URL)")
+	fieldLinks := flag.String("field-links", "", "CSV of program pages for fields of study: university_id, cip, level, link (path or URL)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: import-catalog [-cricos] [-scorecard]")
+		fmt.Fprintln(os.Stderr, "usage: import-catalog [-cricos] [-scorecard] [-field-links file.csv]")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	if !*cricos && !*scorecard {
+	if !*cricos && !*scorecard && *fieldLinks == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -90,6 +95,27 @@ func main() {
 		if err := importScorecard(ctx, db, *scInst, *scFields); err != nil {
 			log.Fatalf("scorecard: %v", err)
 		}
+	}
+
+	if *fieldLinks != "" {
+		f, err := open(*fieldLinks)
+		if err != nil {
+			log.Fatalf("field links: %v", err)
+		}
+		rows, err := colleges.ReadFieldLinks(f)
+		f.Close()
+		if err != nil {
+			log.Fatalf("field links: %v", err)
+		}
+		fetch := colleges.NewFetcher()
+		rep, err := colleges.ImportFieldLinks(ctx, db, fetch.Fetch, rows, time.Now())
+		if err != nil {
+			log.Fatalf("field links: %v", err)
+		}
+		for link, why := range rep.Skipped {
+			log.Printf("field links: skipped %s: %s", link, why)
+		}
+		log.Printf("field links: %d of %d saved, %d skipped (listed above)", rep.Saved, len(rows), len(rep.Skipped))
 	}
 }
 

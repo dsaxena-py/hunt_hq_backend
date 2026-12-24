@@ -114,7 +114,10 @@ type CollegeProgram struct {
 	// Country are copied so the entry stays readable either way.
 	UniversityID *uint `json:"university_id"`
 	// CourseID is set when it was added from the course catalog.
-	CourseID   *uint  `gorm:"index" json:"course_id"`
+	CourseID *uint `gorm:"index" json:"course_id"`
+	// FieldCIP is set when it was added from a field of study (College
+	// Scorecard's "Degrees by field"): the field's code, with Level.
+	FieldCIP   string `gorm:"column:field_cip;not null;default:''" json:"field_cip"`
 	University string `gorm:"not null" json:"university"`
 	Country    string `gorm:"not null" json:"country"`
 	Website    string `gorm:"not null;default:''" json:"website"`

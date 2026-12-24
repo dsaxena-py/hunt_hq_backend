@@ -116,6 +116,7 @@ func New(d Deps) *gin.Engine {
 	priv.GET("/courses/:id", college.GetCourse)
 	priv.POST("/courses/:id/read", college.ReadCourse)
 	priv.POST("/courses/:id/add", underCollegeLimit(d.DB), college.AddCourse)
+	priv.POST("/degrees/:id/add", underCollegeLimit(d.DB), college.AddDegree)
 	priv.GET("/college/programs", college.Programs)
 	priv.POST("/college/programs", underCollegeLimit(d.DB), college.AddProgram)
 	priv.POST("/college/programs/from-link", underCollegeLimit(d.DB), college.AddFromLink)

@@ -50,6 +50,7 @@ func All() []any {
 		&Scholarship{},
 		&Course{},
 		&UniversityField{},
+		&FieldLink{},
 		&CatalogRead{},
 	}
 }
