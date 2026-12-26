@@ -21,7 +21,7 @@ import (
 
 // Mock interviews: a session asks models.MockInterviewQuestions questions
 // one at a time. The questions come from the job's interview prep when it
-// has enough of them (no the AI call), else the AI writes them. Each written
+// has enough of them (no AI call), else the AI writes them. Each written
 // answer gets feedback from the AI; skipped questions get none. The
 // session's score is the average of the graded answers, worked out here.
 
