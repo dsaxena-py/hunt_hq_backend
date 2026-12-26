@@ -3,7 +3,7 @@
 // re-posted, whether the posting says it's for future openings, and how
 // often the employer answers. It also forecasts how long the opening is
 // likely to stay up, from the openings we saw close on public boards.
-// Nothing here calls Claude.
+// Nothing here calls the AI.
 package ghost
 
 import (

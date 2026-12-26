@@ -129,7 +129,7 @@ func (h *OfferHandler) Plan(c *gin.Context) {
 	o, err := h.Offer.Write(c.Request.Context(), uid(c), job.ID)
 	switch {
 	case errors.Is(err, offer.ErrNoAI):
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "The offer copilot needs ANTHROPIC_API_KEY on the server."})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "The offer copilot needs DEEPSEEK_API_KEY on the server."})
 		return
 	case errors.Is(err, offer.ErrNoOffer), errors.Is(err, offer.ErrNoBase), errors.Is(err, offer.ErrBusy):
 		conflict(c, capitalize(err.Error())+".")

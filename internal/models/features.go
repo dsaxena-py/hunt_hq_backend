@@ -84,7 +84,7 @@ const (
 	PrepFailed    = "failed"
 )
 
-// InterviewPack is Claude's interview preparation for one job.
+// InterviewPack is the AI's interview preparation for one job.
 type InterviewPack struct {
 	// CompanyBrief is what the posting says about the company and team.
 	CompanyBrief string `json:"company_brief"`
@@ -134,16 +134,16 @@ type InterviewPrep struct {
 	Pack       datatypes.JSONType[InterviewPack] `gorm:"type:jsonb;not null;default:'{}'" json:"pack"`
 }
 
-// ClaudeUsage is one Claude API call: who it was for, what it did and what
-// it cost, from the token counts the API reports.
-type ClaudeUsage struct {
+// AIUsage is one AI API call: who it was for, what it did and what it
+// cost. The table keeps its name from when the calls went to Claude.
+type AIUsage struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
 	CreatedAt time.Time `gorm:"index" json:"created_at"`
 	UserID    uint      `gorm:"index;not null" json:"-"`
-	// Kind: resume_parse, resume_review, application, interview_prep.
+	// Kind: resume_parse, resume_review, application, interview_prep, ...
 	Kind  string `gorm:"index;not null" json:"kind"`
 	Model string `json:"model"`
-	// Batch calls cost half.
+	// Batch: written through Claude's batch API (half price); old rows only.
 	Batch            bool  `json:"batch"`
 	InputTokens      int64 `json:"input_tokens"`
 	CacheWriteTokens int64 `json:"cache_write_tokens"`
@@ -152,3 +152,6 @@ type ClaudeUsage struct {
 	// CostMicros is the cost in millionths of a US dollar, at list prices.
 	CostMicros int64 `json:"cost_micros"`
 }
+
+// TableName keeps the old table.
+func (AIUsage) TableName() string { return "claude_usages" }

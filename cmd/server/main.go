@@ -23,9 +23,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dsaxena-py/hunt_hq_backend/internal/ai"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/auth"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/billing"
-	"github.com/dsaxena-py/hunt_hq_backend/internal/claude"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/config"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/database"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/files"
@@ -184,25 +184,20 @@ func main() {
 	pages := &colleges.Reader{DB: db, Fetch: colleges.NewFetcher()}
 	essays := &colleges.Essays{DB: db}
 	catalog := &colleges.Catalog{DB: db, Fetch: pages.Fetch}
-	if cfg.AnthropicAPIKey != "" {
-		costs := &usage.Recorder{DB: db}
-		writer := apply.NewClaudeWriter(cfg.AnthropicAPIKey, cfg.ClaudeModel)
-		writer.Usage = costs
-		prep.Writer = writer
-		prep.UseBatches = cfg.PrepareBatch
-		resumeAI := claude.New(cfg.AnthropicAPIKey, cfg.ClaudeModel)
-		resumeAI.Usage = costs
-		resumes.AI = resume.ClaudeAI{Client: resumeAI}
-		interviewAI := claude.New(cfg.AnthropicAPIKey, cfg.ClaudeModel)
-		interviewAI.Usage = costs
-		interviews.AI = interview.ClaudeAI{Client: interviewAI}
-		mocks.AI = interview.ClaudeAI{Client: interviewAI}
-		offers.AI = offer.ClaudeAI{Client: interviewAI}
-		pages.AI = colleges.ClaudeAI{Client: interviewAI}
-		essays.AI = colleges.ClaudeEssays{Client: interviewAI}
-		catalog.AI = colleges.ClaudeCatalog{Client: interviewAI}
+	if cfg.DeepSeekAPIKey != "" {
+		model := ai.New(cfg.DeepSeekAPIKey, cfg.AIModel, cfg.DeepSeekBaseURL)
+		model.Usage = &usage.Recorder{DB: db}
+		prep.Writer = &apply.AIWriter{Client: model}
+		resumes.AI = resume.ModelAI{Client: model}
+		interviews.AI = interview.ModelAI{Client: model}
+		mocks.AI = interview.ModelAI{Client: model}
+		offers.AI = offer.ModelAI{Client: model}
+		pages.AI = colleges.ModelAI{Client: model}
+		essays.AI = colleges.ModelEssays{Client: model}
+		catalog.AI = colleges.ModelCatalog{Client: model}
+		log.Printf("AI: %s", model.Model)
 	} else {
-		log.Println("note: ANTHROPIC_API_KEY is not set; applications get profile answers only (no cover letters), and resumes aren't read or tailored")
+		log.Println("note: DEEPSEEK_API_KEY is not set; applications get profile answers only (no cover letters), and resumes, pages and essays aren't read")
 	}
 	if err := resumes.ResumePending(context.Background()); err != nil {
 		log.Printf("read pending resumes: %v", err)

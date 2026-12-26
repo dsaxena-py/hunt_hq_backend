@@ -6,7 +6,7 @@ import (
 	"gorm.io/datatypes"
 )
 
-// ResumeDoc is a resume read into sections. It is what Claude extracts from
+// ResumeDoc is a resume read into sections. It is what the AI extracts from
 // the uploaded file and what tailored resumes are rendered from.
 type ResumeDoc struct {
 	Name           string          `json:"name"`
@@ -105,7 +105,7 @@ type BulletEdit struct {
 	Reason     string `json:"reason"`
 }
 
-// ReviewAnalysis is Claude's comparison of a resume with one job.
+// ReviewAnalysis is the AI's comparison of a resume with one job.
 type ReviewAnalysis struct {
 	Score            int            `json:"score"` // 0-100
 	Verdict          string         `json:"verdict"`

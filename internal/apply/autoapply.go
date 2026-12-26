@@ -283,7 +283,7 @@ const (
 
 // Resolve answers the fields the extension found on the form. Answers
 // prepared earlier are reused (matched by field id or question); the rest
-// come from the profile, then Claude. Self-identification questions are
+// come from the profile, then the AI. Self-identification questions are
 // only answered from the profile, and consent checkboxes are left to the
 // user. New answers are saved on the application so the user can see them.
 func (s *Service) Resolve(ctx context.Context, app *models.Application, fields []PageField) ([]FieldValue, error) {
@@ -399,7 +399,7 @@ func (s *Service) Resolve(ctx context.Context, app *models.Application, fields [
 		v := FieldValue{Key: q.ID, Value: q.Value, Source: q.Source, Note: q.Note}
 		switch {
 		case q.Value != "" && q.NeedsReview:
-			v.NeedsYou = true // Claude wasn't sure; filled in but left for the user to check
+			v.NeedsYou = true // the AI wasn't sure; filled in but left for the user to check
 		case q.Value == "" && q.Required:
 			v.NeedsYou = true
 			switch {
@@ -446,7 +446,7 @@ func truncateRunes(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
-// writeInput builds what Claude sees for an application: the resume (the
+// writeInput builds what the AI sees for an application: the resume (the
 // tailored one when there is one), the job and the open questions.
 func (s *Service) writeInput(ctx context.Context, a Applicant, r *models.Resume, j models.Job, jobDesc string, open []models.Answer) (WriteInput, error) {
 	in := WriteInput{Applicant: a, JobTitle: j.Title, Company: j.Company, JobText: jobDesc, Questions: open}

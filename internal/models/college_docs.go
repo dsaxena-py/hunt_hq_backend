@@ -81,7 +81,7 @@ type ReviewCheck struct {
 	Note   string `json:"note"`
 }
 
-// EssayReview is Claude's feedback on the student's text.
+// EssayReview is the AI's feedback on the student's text.
 type EssayReview struct {
 	Summary   string        `json:"summary"`
 	Strengths []ReviewPoint `json:"strengths"`

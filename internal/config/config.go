@@ -42,14 +42,14 @@ type Config struct {
 	JSearchMaxPages      int
 	PrepareMaxPerDay     int // applications auto-prepared per user per day
 
-	// Preparing applications. Without AnthropicAPIKey, forms are still filled
-	// from the profile but there are no cover letters or drafted answers.
-	AnthropicAPIKey   string
-	ClaudeModel       string
+	// AI (DeepSeek). Without DeepSeekAPIKey, forms are still filled from the
+	// profile but there are no cover letters, drafted answers or reads.
+	DeepSeekAPIKey    string
+	AIModel           string
+	DeepSeekBaseURL   string // override for testing
 	GreenhouseBaseURL string // override for testing
 	PrepareMaxPerRun  int    // applications prepared per batch (cost control)
 	AutoPrepare       bool   // prepare new auto-apply jobs after the daily fetch
-	PrepareBatch      bool   // write the morning's applications through the Batch API (half price)
 	// WatchInterval is how often watched companies' boards are checked; 0 turns it off.
 	WatchInterval time.Duration
 	// DigestInterval is how often due daily emails are looked for (they go
@@ -152,12 +152,12 @@ func Load() (*Config, error) {
 		JSearchReserve:       getEnvInt("JSEARCH_RESERVE", 20),
 		JSearchMaxPages:      getEnvInt("JSEARCH_MAX_PAGES", 5),
 		PrepareMaxPerDay:     getEnvInt("PREPARE_MAX_PER_DAY", 25),
-		AnthropicAPIKey:      os.Getenv("ANTHROPIC_API_KEY"),
-		ClaudeModel:          getEnv("CLAUDE_MODEL", "claude-opus-5-5"),
+		DeepSeekAPIKey:       os.Getenv("DEEPSEEK_API_KEY"),
+		AIModel:              getEnv("AI_MODEL", "deepseek-v4-pro"),
+		DeepSeekBaseURL:      os.Getenv("DEEPSEEK_BASE_URL"),
 		GreenhouseBaseURL:    os.Getenv("GREENHOUSE_BASE_URL"),
 		PrepareMaxPerRun:     getEnvInt("PREPARE_MAX_PER_RUN", 25),
 		AutoPrepare:          getEnvBool("AUTO_PREPARE", true),
-		PrepareBatch:         getEnvBool("PREPARE_BATCH", true),
 		WatchInterval:        getEnvDuration("WATCH_INTERVAL", 20*time.Minute),
 		DigestInterval:       getEnvDuration("DIGEST_INTERVAL", 10*time.Minute),
 		BoardsBaseURL:        os.Getenv("BOARDS_BASE_URL"),

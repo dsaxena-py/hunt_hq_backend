@@ -27,7 +27,7 @@ const (
 // Where an answer came from.
 const (
 	AnswerProfile = "profile" // filled from the user's profile
-	AnswerAI      = "ai"      // written by Claude
+	AnswerAI      = "ai"      // written by the AI
 	AnswerUser    = "user"    // typed or edited by the user
 	AnswerBank    = "bank"    // from the user's answer bank
 	AnswerNone    = ""        // not filled yet
@@ -86,7 +86,7 @@ type Application struct {
 	// SubmitNote is the extension's latest message (what needs the user).
 	SubmitNote string `json:"submit_note,omitempty"`
 
-	// BatchID is the Claude message batch writing this application's
+	// BatchID is the message batch writing this application's
 	// answers, while it is preparing (empty otherwise).
 	BatchID string `gorm:"index;not null;default:''" json:"-"`
 

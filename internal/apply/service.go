@@ -46,7 +46,7 @@ func (s *Service) allowed(ctx context.Context, userID uint, jobs []models.Job) (
 }
 
 // Service prepares applications: reads each form's questions, fills what the
-// profile covers, and has Claude write the rest. Nothing is ever submitted
+// profile covers, and has the AI write the rest. Nothing is ever submitted
 // here; the user approves each application first.
 type Service struct {
 	DB                *gorm.DB
@@ -266,7 +266,7 @@ func (s *Service) jobResume(ctx context.Context, userID, jobID uint) (*models.Re
 	return pick.WithData(ctx, s.DB, r)
 }
 
-// prepare builds the application for a job, with Claude's answers.
+// prepare builds the application for a job, with the AI's answers.
 func (s *Service) prepare(ctx context.Context, a Applicant, j models.Job) (*models.Application, error) {
 	ctx = usage.For(ctx, j.UserID, usage.Application)
 	app, in, err := s.draft(ctx, a, j)
@@ -284,7 +284,7 @@ func (s *Service) prepare(ctx context.Context, a Applicant, j models.Job) (*mode
 }
 
 // draft reads the form and fills in what the profile answers. It returns
-// what Claude should write, or nil when nothing is left for Claude: every
+// what the AI should write, or nil when nothing is left for the AI: every
 // question answered and no place on the form for a cover letter.
 func (s *Service) draft(ctx context.Context, a Applicant, j models.Job) (*models.Application, *WriteInput, error) {
 	resume, err := s.jobResume(ctx, j.UserID, j.ID)
@@ -317,14 +317,14 @@ func (s *Service) draft(ctx context.Context, a Applicant, j models.Job) (*models
 	}
 
 	FillFromProfile(app.Answers, a)
-	// Then the user's own saved answers, before anything is left to Claude.
+	// Then the user's own saved answers, before anything is left to the AI.
 	bank, err := LoadBank(ctx, s.DB, j.UserID)
 	if err != nil {
 		return nil, nil, err
 	}
 	countUses(ctx, s.DB, bank.Fill(app.Answers))
 
-	// Everything still empty and not sensitive goes to Claude.
+	// Everything still empty and not sensitive goes to the AI.
 	var open []models.Answer
 	for _, q := range app.Answers {
 		if q.Value == "" && !q.Sensitive && q.Type != models.FieldFile {
@@ -362,7 +362,7 @@ func hasCoverLetterField(answers []models.Answer) bool {
 	return false
 }
 
-// finish adds Claude's answers (out may be nil) and works out what still
+// finish adds the AI's answers (out may be nil) and works out what still
 // needs the user.
 func (s *Service) finish(app *models.Application, out *WriteOutput) {
 	if out != nil {
@@ -382,7 +382,7 @@ func (s *Service) finish(app *models.Application, out *WriteOutput) {
 		case q.Required && q.Value == "" && q.Note == "":
 			q.NeedsReview = true
 			if s.Writer == nil {
-				q.Note = "Needs an answer (set ANTHROPIC_API_KEY to have Claude draft these)."
+				q.Note = "Needs an answer (set DEEPSEEK_API_KEY to have the AI draft these)."
 			} else {
 				q.Note = "Needs an answer."
 			}
@@ -393,7 +393,7 @@ func (s *Service) finish(app *models.Application, out *WriteOutput) {
 	app.Status = Status(app.Answers)
 }
 
-// applyWritten copies Claude's answers onto the open questions. Answers that
+// applyWritten copies the AI's answers onto the open questions. Answers that
 // don't fit the question (unknown id, invalid option) are dropped.
 func applyWritten(answers []models.Answer, written []WrittenAnswer) {
 	byID := map[string]WrittenAnswer{}

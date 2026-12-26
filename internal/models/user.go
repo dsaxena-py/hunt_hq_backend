@@ -63,7 +63,7 @@ type User struct {
 }
 
 // SavedAnswer is an answer in the user's answer bank: it fills the same
-// question on later applications before Claude is asked.
+// question on later applications before the AI is asked.
 type SavedAnswer struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
 	CreatedAt time.Time `json:"created_at"`
@@ -295,8 +295,8 @@ type Resume struct {
 	FileKey string `gorm:"not null;default:''" json:"-"`
 	FileURL string `gorm:"not null;default:''" json:"-"`
 
-	// The resume as read by Claude, used to tailor it for each job.
-	ParseStatus string                        `json:"parse_status"` // parsing, ready, failed; empty without Claude
+	// The resume as read by the AI, used to tailor it for each job.
+	ParseStatus string                        `json:"parse_status"` // parsing, ready, failed; empty without the AI
 	ParseError  string                        `json:"parse_error,omitempty"`
 	Parsed      datatypes.JSONType[ResumeDoc] `gorm:"type:jsonb;not null;default:'{}'" json:"parsed"`
 }

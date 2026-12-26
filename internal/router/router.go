@@ -95,7 +95,7 @@ func New(d Deps) *gin.Engine {
 	api.POST("/auth/password/check", account.CheckReset)
 	api.POST("/auth/password/reset", account.ResetPassword)
 
-	// Everything below needs a signed-in user. Routes that call Claude, add
+	// Everything below needs a signed-in user. Routes that call the AI, add
 	// searches or watched companies, or send applications check the user's
 	// plan (quota, underLimit, canApply in auth.go).
 	priv := api.Group("", requireUser(d.Auth), handlers.TrackCountry(d.DB))

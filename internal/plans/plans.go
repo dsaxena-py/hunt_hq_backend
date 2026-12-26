@@ -98,7 +98,7 @@ func LimitsFor(t Tier) Limits { return limits[t] }
 
 // Kinds of counted uses (models.QuotaUse.Kind).
 const (
-	// College hunt: Claude reading a program page, reviewing an essay.
+	// College hunt: the AI reading a program page, reviewing an essay.
 	PageRead    = "page_read"
 	EssayReview = "essay_review"
 

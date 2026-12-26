@@ -30,7 +30,7 @@ func (a Applicant) Location() string {
 }
 
 // FillFromProfile answers the questions the profile covers. Questions it
-// can't answer are left empty for Claude or the user. Self-identification
+// can't answer are left empty for the AI or the user. Self-identification
 // (EEO) questions are only answered with the user's own saved choice.
 func FillFromProfile(answers []models.Answer, a Applicant) {
 	for i := range answers {
@@ -58,7 +58,7 @@ func FillFromProfile(answers []models.Answer, a Applicant) {
 }
 
 // IsSensitive reports whether a question is a voluntary self-identification
-// (EEO) question, which Claude never answers.
+// (EEO) question, which the AI never answers.
 func IsSensitive(label string) bool {
 	l := strings.ToLower(label)
 	for _, w := range []string{"gender", "race", "ethnic", "hispanic", "latino", "veteran", "disabilit", "sexual orientation", "transgender"} {

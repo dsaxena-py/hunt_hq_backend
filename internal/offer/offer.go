@@ -1,8 +1,8 @@
 // Package offer is the negotiation copilot: the user enters an offer they
 // received, we compare it with the pay ranges we know (the posting's own
 // range, the employer's H-1B filings for similar titles, the user's
-// expected salary), and Claude writes a negotiation plan: what to ask for,
-// talking points, an email and a call script. Claude works only from the
+// expected salary), and the AI writes a negotiation plan: what to ask for,
+// talking points, an email and a call script. The AI works only from the
 // numbers here and what the user wrote; it never invents market data or
 // competing offers.
 package offer
@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dsaxena-py/hunt_hq_backend/internal/claude"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/ai"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/ingest"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
@@ -29,7 +29,7 @@ import (
 )
 
 var (
-	ErrNoAI      = errors.New("the offer copilot needs ANTHROPIC_API_KEY on the server")
+	ErrNoAI      = errors.New("the offer copilot needs DEEPSEEK_API_KEY on the server")
 	ErrNoOffer   = errors.New("enter the offer first")
 	ErrNoBase    = errors.New("enter the base salary to get a plan")
 	ErrBusy      = errors.New("the plan is being written")
@@ -318,8 +318,8 @@ func (s *Service) Write(ctx context.Context, userID, jobID uint) (*models.Offer,
 		if err != nil {
 			log.Printf("offer %d: plan: %v", o.ID, err)
 			msg := "Couldn't write the plan. Try again."
-			if errors.Is(err, claude.ErrRefused) {
-				msg = "Claude declined to write this plan. Check the notes and try again."
+			if errors.Is(err, ai.ErrRefused) {
+				msg = "The AI declined to write this plan. Check the notes and try again."
 			}
 			updates["status"], updates["error"] = models.OfferFailed, msg
 		} else {
@@ -406,9 +406,8 @@ func SetResult(ctx context.Context, db *gorm.DB, userID, jobID uint, result stri
 	return &o, nil
 }
 
-// Claude.
-
-type ClaudeAI struct{ Client *claude.Client }
+// ModelAI writes negotiation plans with the AI model.
+type ModelAI struct{ Client *ai.Client }
 
 const planPrompt = `You are a calm, practical negotiation coach helping a job seeker respond to a job offer they received. You get the job, the offer, the pay ranges we know, and the user's own notes and priorities.
 
@@ -512,11 +511,11 @@ func Prompt(in PlanInput) string {
 }
 
 var (
-	str     = claude.String()
-	strList = claude.Array(claude.String())
-	schema  = claude.Object(map[string]any{
+	str     = ai.String()
+	strList = ai.Array(ai.String())
+	schema  = ai.Object(map[string]any{
 		"summary":        str,
-		"asks":           claude.Array(claude.Object(map[string]any{"item": str, "ask": str, "why": str})),
+		"asks":           ai.Array(ai.Object(map[string]any{"item": str, "ask": str, "why": str})),
 		"talking_points": strList,
 		"email":          str,
 		"call_script":    strList,
@@ -525,9 +524,9 @@ var (
 	})
 )
 
-func (a ClaudeAI) OfferPlan(ctx context.Context, in PlanInput) (*models.OfferPlan, error) {
+func (a ModelAI) OfferPlan(ctx context.Context, in PlanInput) (*models.OfferPlan, error) {
 	var out models.OfferPlan
-	if err := a.Client.JSON(ctx, planPrompt, []claude.Block{claude.Text(Prompt(in))}, schema, 6000, &out); err != nil {
+	if err := a.Client.JSON(ctx, planPrompt, []ai.Block{ai.Text(Prompt(in))}, schema, 6000, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

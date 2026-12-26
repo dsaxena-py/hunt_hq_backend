@@ -9,7 +9,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// UsageHandler reports what Claude has cost, for admins.
+// UsageHandler reports what the AI has cost, for admins.
 type UsageHandler struct{ DB *gorm.DB }
 
 type usageTotals struct {
@@ -41,7 +41,7 @@ type usageByDay struct {
 	CostUSD float64 `json:"cost_usd"`
 }
 
-// Get returns Claude spend for the last `days` days (default 30, at most
+// Get returns the AI spend for the last `days` days (default 30, at most
 // 365): totals, by kind of call, by day and the 50 costliest users.
 func (h *UsageHandler) Get(c *gin.Context) {
 	days, _ := strconv.Atoi(c.DefaultQuery("days", "30"))

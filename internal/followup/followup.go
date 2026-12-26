@@ -1,7 +1,7 @@
 // Package followup keeps applications moving after they're sent: an email
 // about five days later asking whether the company replied, and, a week
 // after applying, a reminder to follow up with a draft the user can send.
-// Drafts are written from a template, never by Claude, and never sent for
+// Drafts are written from a template, never by the AI, and never sent for
 // the user.
 package followup
 

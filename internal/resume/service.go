@@ -22,7 +22,7 @@ import (
 )
 
 var (
-	ErrNoAI           = errors.New("resume checks need ANTHROPIC_API_KEY on the server")
+	ErrNoAI           = errors.New("resume checks need DEEPSEEK_API_KEY on the server")
 	ErrNoResume       = errors.New("upload your resume on the profile page first")
 	ErrResumeNotReady = errors.New("your resume is still being read, try again in a moment")
 	ErrResumeFailed   = errors.New("your resume couldn't be read; upload it again on the profile page")
@@ -77,7 +77,7 @@ func (s *Service) StartParse(userID, resumeID uint, version time.Time) {
 	}()
 }
 
-// ResumePending reads resumes that were never read (uploaded before Claude
+// ResumePending reads resumes that were never read (uploaded before the AI
 // was configured) or whose read was cut off by a restart.
 func (s *Service) ResumePending(ctx context.Context) error {
 	if s.AI == nil {

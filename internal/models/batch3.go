@@ -71,7 +71,7 @@ const (
 	MockFailed    = "failed"
 
 	TurnWaiting = ""        // not answered yet
-	TurnGrading = "grading" // Claude is reading the answer
+	TurnGrading = "grading" // the AI is reading the answer
 	TurnGraded  = "graded"
 	TurnSkipped = "skipped"
 	TurnFailed  = "failed"
@@ -81,7 +81,7 @@ const (
 const MockInterviewQuestions = 5
 
 // MockInterview is one practice session for a job: questions asked one at
-// a time, the user's written answers and Claude's feedback on each.
+// a time, the user's written answers and the AI's feedback on each.
 type MockInterview struct {
 	ID        uint                          `gorm:"primaryKey" json:"id"`
 	CreatedAt time.Time                     `json:"created_at"`
@@ -106,7 +106,7 @@ type MockTurn struct {
 	Error    string        `json:"error,omitempty"`
 }
 
-// MockFeedback is Claude's feedback on one answer.
+// MockFeedback is the AI's feedback on one answer.
 type MockFeedback struct {
 	Score     int      `json:"score"` // 1-5
 	Summary   string   `json:"summary"`

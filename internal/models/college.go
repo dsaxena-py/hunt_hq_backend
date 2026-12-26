@@ -198,7 +198,7 @@ type PageDocument struct {
 	Quote string `json:"quote"`
 }
 
-// ProgramDetails is what Claude found on a program page. Every fact
+// ProgramDetails is what the AI found on a program page. Every fact
 // carries a quote that was checked against the page text.
 type ProgramDetails struct {
 	Program        Quoted         `json:"program"`

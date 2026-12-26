@@ -15,7 +15,7 @@ import (
 )
 
 // AnswersHandler serves the answer bank: the user's own answers to
-// application questions, used before Claude on later applications.
+// application questions, used before the AI on later applications.
 type AnswersHandler struct {
 	DB *gorm.DB
 }

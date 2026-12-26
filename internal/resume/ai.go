@@ -1,4 +1,4 @@
-// Package resume reads uploaded resumes with Claude, checks them against
+// Package resume reads uploaded resumes with the AI, checks them against
 // jobs, and builds tailored versions from the changes the user accepts.
 package resume
 
@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dsaxena-py/hunt_hq_backend/internal/claude"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/ai"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 )
 
-// Parsed is what Claude reads out of a resume file.
+// Parsed is what the AI reads out of a resume file.
 type Parsed struct {
 	Doc   models.ResumeDoc   `json:"resume"`
 	Facts models.ResumeFacts `json:"facts"`
@@ -32,8 +32,8 @@ type AI interface {
 	Review(ctx context.Context, in ReviewInput) (*models.ReviewAnalysis, error)
 }
 
-// ClaudeAI implements AI with the Claude API.
-type ClaudeAI struct{ Client *claude.Client }
+// ModelAI implements AI with the DeepSeek API.
+type ModelAI struct{ Client *ai.Client }
 
 const parsePrompt = `You read a resume and return its contents as structured data.
 
@@ -44,22 +44,22 @@ Copy the text faithfully: keep every role, bullet, school, project and skill, in
 "facts" are details for the person's job-application profile: split the name into first and last; the location into city, state/region and country; take LinkedIn, GitHub and portfolio links as full URLs; the current (most recent, ongoing) title and company; and years_experience as whole years of professional work, counted from the dates, as digits, or empty if the dates don't allow it.`
 
 var (
-	str       = claude.String()
-	strList   = claude.Array(claude.String())
-	docSchema = claude.Object(map[string]any{
+	str       = ai.String()
+	strList   = ai.Array(ai.String())
+	docSchema = ai.Object(map[string]any{
 		"name": str, "headline": str, "email": str, "phone": str, "location": str,
 		"links": strList, "summary": str, "skills": strList, "certifications": strList,
-		"experience": claude.Array(claude.Object(map[string]any{
+		"experience": ai.Array(ai.Object(map[string]any{
 			"title": str, "company": str, "location": str, "start": str, "end": str, "bullets": strList,
 		})),
-		"education": claude.Array(claude.Object(map[string]any{
+		"education": ai.Array(ai.Object(map[string]any{
 			"school": str, "degree": str, "field": str, "start": str, "end": str, "details": strList,
 		})),
-		"projects": claude.Array(claude.Object(map[string]any{"name": str, "link": str, "bullets": strList})),
+		"projects": ai.Array(ai.Object(map[string]any{"name": str, "link": str, "bullets": strList})),
 	})
-	parseSchema = claude.Object(map[string]any{
+	parseSchema = ai.Object(map[string]any{
 		"resume": docSchema,
-		"facts": claude.Object(map[string]any{
+		"facts": ai.Object(map[string]any{
 			"first_name": str, "last_name": str, "phone": str, "city": str, "state": str, "country": str,
 			"linkedin_url": str, "github_url": str, "portfolio_url": str,
 			"current_title": str, "current_company": str, "years_experience": str,
@@ -67,12 +67,12 @@ var (
 	})
 )
 
-func (a ClaudeAI) Parse(ctx context.Context, file []byte, fileName string) (*Parsed, error) {
-	blocks, err := claude.ResumeBlocks(file, fileName)
+func (a ModelAI) Parse(ctx context.Context, file []byte, fileName string) (*Parsed, error) {
+	blocks, err := ai.ResumeBlocks(file, fileName)
 	if err != nil {
 		return nil, err
 	}
-	blocks = append(blocks, claude.Text("Read this resume into the structured format."))
+	blocks = append(blocks, ai.Text("Read this resume into the structured format."))
 	var out Parsed
 	if err := a.Client.JSON(ctx, parsePrompt, blocks, parseSchema, 16000, &out); err != nil {
 		return nil, err
@@ -94,24 +94,24 @@ You get the resume as JSON (experience entries and their bullets are numbered) a
 
 Never invent experience, employers, dates, degrees, numbers or skills.`
 
-var reviewSchema = claude.Object(map[string]any{
-	"score": claude.Integer(), "verdict": str, "matched": strList,
-	"missing": claude.Array(claude.Object(map[string]any{
-		"skill": str, "evidence": str, "importance": claude.String("required", "preferred"),
+var reviewSchema = ai.Object(map[string]any{
+	"score": ai.Integer(), "verdict": str, "matched": strList,
+	"missing": ai.Array(ai.Object(map[string]any{
+		"skill": str, "evidence": str, "importance": ai.String("required", "preferred"),
 	})),
-	"skill_ranks": claude.Array(claude.Object(map[string]any{
-		"skill": str, "relevance": claude.String("high", "medium", "low"), "reason": str,
+	"skill_ranks": ai.Array(ai.Object(map[string]any{
+		"skill": str, "relevance": ai.String("high", "medium", "low"), "reason": str,
 	})),
-	"bullet_edits": claude.Array(claude.Object(map[string]any{
-		"experience": claude.Integer(), "bullet": claude.Integer(), "original": str, "suggested": str, "reason": str,
+	"bullet_edits": ai.Array(ai.Object(map[string]any{
+		"experience": ai.Integer(), "bullet": ai.Integer(), "original": str, "suggested": str, "reason": str,
 	})),
 	"summary_suggested": str, "summary_reason": str, "tips": strList,
 })
 
-func (a ClaudeAI) Review(ctx context.Context, in ReviewInput) (*models.ReviewAnalysis, error) {
-	blocks := []claude.Block{
-		claude.CachedText("<resume>\n" + numberedResume(in.Doc) + "\n</resume>"),
-		claude.Text(fmt.Sprintf("<job>\nTitle: %s\nCompany: %s\n\n%s\n</job>\n\nCompare the resume with this job.",
+func (a ModelAI) Review(ctx context.Context, in ReviewInput) (*models.ReviewAnalysis, error) {
+	blocks := []ai.Block{
+		ai.CachedText("<resume>\n" + numberedResume(in.Doc) + "\n</resume>"),
+		ai.Text(fmt.Sprintf("<job>\nTitle: %s\nCompany: %s\n\n%s\n</job>\n\nCompare the resume with this job.",
 			in.Title, in.Company, truncate(in.JobText, 30000))),
 	}
 	var out models.ReviewAnalysis

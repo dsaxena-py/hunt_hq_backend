@@ -10,7 +10,8 @@ import (
 	"github.com/dsaxena-py/hunt_hq_backend/internal/usage"
 )
 
-// The morning run goes through Claude's Message Batches API, at half price.
+// The morning run can go through a batch API, at half price, when the
+// writer has one (Claude's had; DeepSeek's chat API has none).
 // Drafts are saved with status "preparing" and the batch's ID, so a restart
 // loses nothing; CheckBatches finishes them when the batch ends. If a batch
 // can't be sent or a request in it fails, that application is written the
@@ -44,7 +45,7 @@ func (s *Service) prepareBatched(ctx context.Context, bw BatchWriter, userID uin
 			continue
 		}
 		if in == nil {
-			// Nothing for Claude to write.
+			// Nothing for the AI to write.
 			s.finish(app, nil)
 			s.complete(ctx, app)
 			continue
@@ -83,13 +84,16 @@ func (s *Service) prepareBatched(ctx context.Context, bw BatchWriter, userID uin
 			log.Printf("prepare: save draft for job %d: %v", d.app.JobID, err)
 		}
 	}
-	log.Printf("prepare for user %d: %d applications sent to Claude batch %s", userID, len(drafts), batchID)
+	log.Printf("prepare for user %d: %d applications sent to batch %s", userID, len(drafts), batchID)
 }
 
 // CheckBatches finishes the applications of every batch that has ended.
 func (s *Service) CheckBatches(ctx context.Context) {
 	bw, ok := s.Writer.(BatchWriter)
 	if !ok {
+		// Batches sent before the writer changed (to one without a batch
+		// API) never come back here: write those applications directly.
+		s.rewriteBatched(ctx)
 		return
 	}
 	var ids []string
@@ -141,7 +145,19 @@ func (s *Service) CheckBatches(ctx context.Context) {
 			}
 			s.prepareNow(ctx, app.UserID, app.JobID)
 		}
-		log.Printf("claude batch %s: finished %d applications", id, len(byItem))
+		log.Printf("batch %s: finished %d applications", id, len(byItem))
+	}
+}
+
+// rewriteBatched writes applications still waiting on a batch directly.
+func (s *Service) rewriteBatched(ctx context.Context) {
+	var apps []models.Application
+	if err := s.DB.WithContext(ctx).Where("status = ? AND batch_id <> ''", models.AppPreparing).Find(&apps).Error; err != nil {
+		log.Printf("check batches: %v", err)
+		return
+	}
+	for _, a := range apps {
+		s.prepareNow(ctx, a.UserID, a.JobID)
 	}
 }
 

@@ -1,5 +1,5 @@
 // Package match scores how well a job fits the user's resume, without
-// calling Claude: the skills the job asks for that the resume shows, and
+// calling the AI: the skills the job asks for that the resume shows, and
 // how close the job's title is to the titles on the resume. The score is a
 // guide for sorting the board, not a verdict.
 package match

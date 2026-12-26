@@ -109,7 +109,7 @@ const (
 	OfferNegotiating = "negotiating"
 )
 
-// Offer is a job offer the user received, and Claude's negotiation plan
+// Offer is a job offer the user received, and the AI's negotiation plan
 // for it (internal/offer). One per job.
 type Offer struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
@@ -144,7 +144,7 @@ type Offer struct {
 	FinalBase float64 `gorm:"not null;default:0" json:"final_base"`
 }
 
-// OfferPlan is Claude's negotiation plan.
+// OfferPlan is the AI's negotiation plan.
 type OfferPlan struct {
 	Summary       string     `json:"summary"`
 	Asks          []OfferAsk `json:"asks"`

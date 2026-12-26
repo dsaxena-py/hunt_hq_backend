@@ -22,7 +22,7 @@ import (
 // Limits for reading a program page.
 const (
 	maxPageBytes = 3 << 20
-	// MaxPageText is how much of a page's text is kept (and sent to Claude).
+	// MaxPageText is how much of a page's text is kept (and sent to the AI).
 	MaxPageText  = 60_000
 	fetchTimeout = 20 * time.Second
 	maxRedirects = 5

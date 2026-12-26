@@ -48,7 +48,7 @@ func (h *MockHandler) Start(c *gin.Context) {
 	}
 	m, err := h.Mock.Start(c.Request.Context(), uid(c), id)
 	if errors.Is(err, interview.ErrNoAI) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Mock interviews need ANTHROPIC_API_KEY on the server."})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Mock interviews need DEEPSEEK_API_KEY on the server."})
 		return
 	}
 	if err != nil {
@@ -106,7 +106,7 @@ func (h *MockHandler) Answer(c *gin.Context) {
 	case errors.Is(err, interview.ErrMockDone), errors.Is(err, interview.ErrNotYourTurn), errors.Is(err, interview.ErrMockNotReady):
 		c.JSON(http.StatusConflict, gin.H{"error": capitalize(err.Error())})
 	case errors.Is(err, interview.ErrNoAI):
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Mock interviews need ANTHROPIC_API_KEY on the server."})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Mock interviews need DEEPSEEK_API_KEY on the server."})
 	default:
 		dbError(c, err)
 	}

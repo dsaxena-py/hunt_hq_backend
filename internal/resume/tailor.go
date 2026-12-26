@@ -59,7 +59,7 @@ func clean(d models.ResumeDoc) models.ResumeDoc {
 	return d
 }
 
-// Sanitize checks Claude's review against the resume: drops edits that point
+// Sanitize checks the AI's review against the resume: drops edits that point
 // at bullets that don't exist or don't match, drops "missing" skills the
 // resume already lists, gives each edit a stable id, and caps list sizes.
 func Sanitize(a *models.ReviewAnalysis, d models.ResumeDoc) {
@@ -90,7 +90,7 @@ func Sanitize(a *models.ReviewAnalysis, d models.ResumeDoc) {
 	}
 	a.Missing = missing
 
-	// One rank per resume skill, in resume order and spelling. Skills Claude
+	// One rank per resume skill, in resume order and spelling. Skills the AI
 	// left out count as medium; skills not on the resume are dropped.
 	ranks := map[string]models.SkillRank{}
 	for _, r := range a.SkillRanks {

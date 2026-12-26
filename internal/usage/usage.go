@@ -1,5 +1,6 @@
-// Package usage records what each Claude API call cost, per user, so real
-// spend can be checked against estimates (GET /api/v1/admin/claude-usage).
+// Package usage records what each AI (DeepSeek) API call cost, per user, so
+// real spend can be checked against estimates (GET /api/v1/admin/claude-usage,
+// named before the switch from Claude).
 package usage
 
 import (
@@ -8,12 +9,11 @@ import (
 	"math"
 	"strings"
 
-	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"gorm.io/gorm"
 )
 
-// Kinds of Claude calls.
+// Kinds of AI calls.
 const (
 	ResumeParse   = "resume_parse"
 	ResumeReview  = "resume_review"
@@ -35,31 +35,36 @@ type call struct {
 	kind   string
 }
 
-// For tags ctx with the user a Claude call is for and what it does.
+// For tags ctx with the user an AI call is for and what it does.
 func For(ctx context.Context, userID uint, kind string) context.Context {
 	return context.WithValue(ctx, callKey{}, call{userID, kind})
 }
 
-// price is US dollars per million tokens.
-type price struct{ in, out, cacheRead, cacheWrite float64 }
+// Tokens is the token usage a DeepSeek response reports.
+type Tokens struct {
+	PromptTokens          int64 `json:"prompt_tokens"`
+	PromptCacheHitTokens  int64 `json:"prompt_cache_hit_tokens"`
+	PromptCacheMissTokens int64 `json:"prompt_cache_miss_tokens"`
+	// CompletionTokens includes the reasoning tokens.
+	CompletionTokens int64 `json:"completion_tokens"`
+}
 
-// List prices (December 2026). Cache writes are the 5-minute kind (1.25x
-// input). Check https://claude.com/pricing when they change.
+// price is US dollars per million tokens.
+type price struct{ in, out, cacheRead float64 }
+
+// DeepSeek's peak list prices (December 2026; off-peak hours cost half,
+// so totals err high). Check https://api-docs.deepseek.com/quick_start/pricing
+// when they change.
 var prices = map[string]price{
-	"claude-opus-5-5":   {in: 4, out: 20, cacheRead: 0.20, cacheWrite: 5},
-	"claude-opus-5":     {in: 5, out: 25, cacheRead: 0.50, cacheWrite: 6.25},
-	"claude-sonnet-5-5": {in: 2, out: 10, cacheRead: 0.10, cacheWrite: 2.5},
-	"claude-sonnet-5":   {in: 2, out: 10, cacheRead: 0.20, cacheWrite: 2.5},
-	"claude-haiku-5-5":  {in: 0.10, out: 0.50, cacheRead: 0.01, cacheWrite: 0.125},
-	"claude-opus-4-8":   {in: 5, out: 25, cacheRead: 0.50, cacheWrite: 6.25},
+	"deepseek-v4-pro": {in: 1.32, out: 3.96, cacheRead: 0.044},
+	"deepseek-flash":  {in: 0.30, out: 1.20, cacheRead: 0.006},
 }
 
 // CostMicros prices a call in millionths of a dollar. Unknown models are
-// priced like the default model, so the total errs high rather than low.
-func CostMicros(model string, in, cacheWrite, cacheRead, out int64, batch bool) int64 {
+// priced like the dearest one, so the total errs high rather than low.
+func CostMicros(model string, in, cacheRead, out int64) int64 {
 	p, ok := prices[model]
 	if !ok {
-		// Responses can name a dated or suffixed model ID.
 		for k, v := range prices {
 			if strings.HasPrefix(model, k) {
 				p, ok = v, true
@@ -68,14 +73,10 @@ func CostMicros(model string, in, cacheWrite, cacheRead, out int64, batch bool) 
 		}
 	}
 	if !ok {
-		p = prices["claude-opus-5-5"]
+		p = prices["deepseek-v4-pro"]
 	}
 	// Tokens times dollars per million tokens is micro-dollars.
-	c := float64(in)*p.in + float64(out)*p.out + float64(cacheRead)*p.cacheRead + float64(cacheWrite)*p.cacheWrite
-	if batch {
-		c /= 2
-	}
-	return int64(math.Round(c))
+	return int64(math.Round(float64(in)*p.in + float64(out)*p.out + float64(cacheRead)*p.cacheRead))
 }
 
 // Recorder stores usage rows. A nil Recorder records nothing.
@@ -83,24 +84,24 @@ type Recorder struct{ DB *gorm.DB }
 
 // Record stores one call's usage, tagged with For's user and kind. Calls
 // without a tag are logged but not stored.
-func (r *Recorder) Record(ctx context.Context, model string, u anthropic.BetaUsage, batch bool) {
+func (r *Recorder) Record(ctx context.Context, model string, t Tokens) {
 	if r == nil {
 		return
 	}
-	row := models.ClaudeUsage{
-		Model: model, Batch: batch,
-		InputTokens: u.InputTokens, CacheWriteTokens: u.CacheCreationInputTokens,
-		CacheReadTokens: u.CacheReadInputTokens, OutputTokens: u.OutputTokens,
+	in := t.PromptCacheMissTokens
+	if in == 0 && t.PromptCacheHitTokens == 0 {
+		in = t.PromptTokens
 	}
-	row.CostMicros = CostMicros(model, row.InputTokens, row.CacheWriteTokens, row.CacheReadTokens, row.OutputTokens, batch)
+	row := models.AIUsage{Model: model, InputTokens: in, CacheReadTokens: t.PromptCacheHitTokens, OutputTokens: t.CompletionTokens}
+	row.CostMicros = CostMicros(model, row.InputTokens, row.CacheReadTokens, row.OutputTokens)
 	c, ok := ctx.Value(callKey{}).(call)
 	if !ok {
-		log.Printf("claude usage without a user (%s): %d micro-dollars", model, row.CostMicros)
+		log.Printf("ai usage without a user (%s): %d micro-dollars", model, row.CostMicros)
 		return
 	}
 	row.UserID, row.Kind = c.userID, c.kind
 	// Recorded even if the request's context has ended.
 	if err := r.DB.WithContext(context.WithoutCancel(ctx)).Create(&row).Error; err != nil {
-		log.Printf("record claude usage: %v", err)
+		log.Printf("record ai usage: %v", err)
 	}
 }

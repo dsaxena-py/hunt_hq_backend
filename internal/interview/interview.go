@@ -1,4 +1,4 @@
-// Package interview builds interview preparation for a job with Claude:
+// Package interview builds interview preparation for a job with the AI:
 // likely questions, practice stories taken only from the resume, and
 // questions to ask.
 package interview
@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dsaxena-py/hunt_hq_backend/internal/claude"
+	"github.com/dsaxena-py/hunt_hq_backend/internal/ai"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/models"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/resume/pick"
 	"github.com/dsaxena-py/hunt_hq_backend/internal/visa"
@@ -24,7 +24,7 @@ import (
 )
 
 var (
-	ErrNoAI = errors.New("interview prep needs ANTHROPIC_API_KEY on the server")
+	ErrNoAI = errors.New("interview prep needs DEEPSEEK_API_KEY on the server")
 	ErrBusy = errors.New("this interview prep is already being written")
 )
 
@@ -116,8 +116,8 @@ func (s *Service) Start(ctx context.Context, userID, jobID uint) (*models.Interv
 		if err != nil {
 			log.Printf("interview prep (user %d, job %d): %v", userID, jobID, err)
 			msg := "Couldn't write the interview prep. Try again."
-			if errors.Is(err, claude.ErrRefused) {
-				msg = "Claude declined to write prep for this posting."
+			if errors.Is(err, ai.ErrRefused) {
+				msg = "The AI declined to write prep for this posting."
 			}
 			update = map[string]any{"status": models.PrepFailed, "error": msg}
 		} else {
@@ -236,8 +236,8 @@ func nonNil[T any](s []T) []T {
 	return s
 }
 
-// ClaudeAI writes packs with the Claude API.
-type ClaudeAI struct{ Client *claude.Client }
+// ModelAI writes packs with the DeepSeek API.
+type ModelAI struct{ Client *ai.Client }
 
 const prompt = `You help a job seeker prepare for an interview for one job. You get the job posting and, when available, their resume split into entries with IDs (E0, E1, ... for roles; P0, ... for projects).
 
@@ -252,17 +252,17 @@ Write:
 Without a resume, return no stories and keep the tips general. Be specific to this posting; avoid generic advice.`
 
 var (
-	str     = claude.String()
-	strList = claude.Array(claude.String())
-	schema  = claude.Object(map[string]any{
+	str     = ai.String()
+	strList = ai.Array(ai.String())
+	schema  = ai.Object(map[string]any{
 		"company_brief": str,
 		"role_focus":    strList,
-		"questions": claude.Array(claude.Object(map[string]any{
-			"category": claude.String("behavioral", "technical", "role", "motivation"),
+		"questions": ai.Array(ai.Object(map[string]any{
+			"category": ai.String("behavioral", "technical", "role", "motivation"),
 			"question": str, "why": str, "tips": str,
-			"stories": claude.Array(claude.Integer()),
+			"stories": ai.Array(ai.Integer()),
 		})),
-		"stories": claude.Array(claude.Object(map[string]any{
+		"stories": ai.Array(ai.Object(map[string]any{
 			"title": str, "source": str, "situation": str, "task": str, "action": str, "result": str, "gaps": strList,
 		})),
 		"questions_to_ask": strList,
@@ -270,7 +270,7 @@ var (
 	})
 )
 
-func (a ClaudeAI) Prep(ctx context.Context, in Input) (*models.InterviewPack, error) {
+func (a ModelAI) Prep(ctx context.Context, in Input) (*models.InterviewPack, error) {
 	var resume strings.Builder
 	if len(in.Entries) == 0 {
 		resume.WriteString("(no resume)")
@@ -282,9 +282,9 @@ func (a ClaudeAI) Prep(ctx context.Context, in Input) (*models.InterviewPack, er
 			fmt.Fprintf(&resume, "[%s] %s\n\n", e.ID, e.Text)
 		}
 	}
-	blocks := []claude.Block{
-		claude.Text("<resume>\n" + resume.String() + "</resume>"),
-		claude.Text(fmt.Sprintf("<job>\nTitle: %s\nCompany: %s\n\n%s\n</job>\n\nWrite the interview prep for this job.",
+	blocks := []ai.Block{
+		ai.Text("<resume>\n" + resume.String() + "</resume>"),
+		ai.Text(fmt.Sprintf("<job>\nTitle: %s\nCompany: %s\n\n%s\n</job>\n\nWrite the interview prep for this job.",
 			in.Title, in.Company, in.JobText)),
 	}
 	var out models.InterviewPack

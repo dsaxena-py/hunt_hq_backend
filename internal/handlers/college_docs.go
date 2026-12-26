@@ -204,7 +204,7 @@ func (h *CollegeHandler) GetEssay(c *gin.Context) {
 	c.JSON(http.StatusOK, v)
 }
 
-// essayColumns are the ones the student edits; Claude's results are
+// essayColumns are the ones the student edits; the AI's results are
 // written separately, so a save never overwrites them.
 var essayColumns = []string{"program_id", "kind", "title", "language", "prompt", "word_limit", "text", "facts", "updated_at"}
 

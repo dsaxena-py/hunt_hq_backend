@@ -20,7 +20,7 @@ func All() []any {
 		&WatchedCompany{},
 		&Alert{},
 		&InterviewPrep{},
-		&ClaudeUsage{},
+		&AIUsage{},
 		&ExpiredJob{},
 		&Posting{},
 		&PoolQuery{},
